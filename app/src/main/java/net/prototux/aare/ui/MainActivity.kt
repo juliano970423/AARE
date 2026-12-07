@@ -1497,9 +1497,9 @@ private fun StandaloneAppsSection(settings: Settings, ctx: android.content.Conte
             Choices(
                 stringResource(R.string.standalone_wake_title),
                 listOf(
-                    Settings.STANDALONE_WAKE_VIRTUAL to stringResource(R.string.standalone_wake_virtual),
-                    Settings.STANDALONE_WAKE_PHYSICAL to stringResource(R.string.standalone_wake_physical),
-                    Settings.STANDALONE_WAKE_PHONE to stringResource(R.string.standalone_wake_phone),
+                    Settings.STANDALONE_WAKE_VIRTUAL.toString() to stringResource(R.string.standalone_wake_virtual),
+                    Settings.STANDALONE_WAKE_PHYSICAL.toString() to stringResource(R.string.standalone_wake_physical),
+                    Settings.STANDALONE_WAKE_PHONE.toString() to stringResource(R.string.standalone_wake_phone),
                 ),
                 wakeMode.toString(),
             ) { key ->

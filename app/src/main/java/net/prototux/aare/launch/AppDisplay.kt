@@ -44,8 +44,9 @@ class AppDisplay(private val context: Context, val packageName: String) {
             launcher.resize(surface, width, height, dpi)
             return true
         }
-        launcher.wakeMode(wakeMode)
         if (!launcher.connected && !launcher.connect()) return false
+        // After connect: the host exists, so the mode actually lands (before start, which reads it).
+        launcher.wakeMode(wakeMode)
         val id = launcher.start(surface, width, height, dpi, packageName, keepDisplayAwake = false)
         if (id < 0) {
             Log.w(TAG, "could not start $packageName on a display")

@@ -38,6 +38,8 @@ class LaunchHostService : ILaunchHost.Stub {
     @Volatile private var display: VirtualDisplay? = null
     @Volatile private var displayId: Int = -1
     @Volatile private var keyboardInCar = false
+    /** Settings.standaloneWakeMode: 0 no wake lock, 1 virtual display only, 2 also the physical screen. */
+    @Volatile private var displayWakeMode = WAKE_PHONE
     @Volatile private var displayWakeLock: PowerManager.WakeLock? = null
     private var screenOffReceiver: BroadcastReceiver? = null
     private var receiverContext: Context? = null
@@ -64,7 +66,7 @@ class LaunchHostService : ILaunchHost.Stub {
         display = vd
         displayId = vd.display.displayId
         keyboard(displayId, keyboardInCar)
-        if (keepDisplayAwake) enableKeepAwakeFallback(ctx, displayId)
+        keepDisplayAwake(ctx, displayId, effectiveWake(keepDisplayAwake))
         if (!launch(ctx, packageName, displayId)) {
             Log.w(TAG, "created display ${displayId} but could not launch $packageName on it")
         }
@@ -93,11 +95,31 @@ class LaunchHostService : ILaunchHost.Stub {
         runCatching { vd.surface = surface }
     }
 
+    /** Stop drawing (the display and the app stay, for the next resize). */
+    override fun detach() {
+        runCatching { display?.surface = null }
+    }
+
+    override fun wakeMode(mode: Int) {
+        displayWakeMode = mode
+    }
+
     override fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) {
         // A finger, as the phone's own screen reports one: Compose apps ignore a tap of unknown tool type.
         val props = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
         val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f }
         val ev = MotionEvent.obtain(downTime, eventTime, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, SOURCE_TOUCHSCREEN, 0)
+        setDisplayId(ev, displayId)
+        inject(ev)
+        ev.recycle()
+    }
+
+    override fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) {
+        val n = minOf(pointerIds.size, xs.size, ys.size)
+        if (n <= 0) return
+        val props = Array(n) { i -> MotionEvent.PointerProperties().apply { id = pointerIds[i]; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = Array(n) { i -> MotionEvent.PointerCoords().apply { x = xs[i]; y = ys[i]; pressure = 1f; size = 1f } }
+        val ev = MotionEvent.obtain(downTime, eventTime, action, n, props, coords, 0, 0, 1f, 1f, 0, 0, SOURCE_TOUCHSCREEN, 0)
         setDisplayId(ev, displayId)
         inject(ev)
         ev.recycle()
@@ -168,14 +190,18 @@ class LaunchHostService : ILaunchHost.Stub {
     // ---------------------------------------------------------------- privileged plumbing (reflection)
 
     /**
-     * Hold the hosted display awake. Some Android 17 devices still suspend it with the physical
-     * display, so wake the phone after a power-off event or when starting while it is already off.
+     * Hold the hosted display awake, per [mode]: [WAKE_VIRTUAL] only takes a wake lock for the
+     * virtual display, so the driver may power the phone's own screen off and on as they like
+     * while the car screen keeps drawing. [WAKE_PHYSICAL] additionally wakes the phone after a
+     * power-off event (or when starting while it is already off), for the Android 17 phones whose
+     * virtual displays stop with the physical screen: there the phone screen can't stay off.
      */
     // BlockedPrivateApi: this runs in the privileged helper, which exempts PowerManager from the
     // hidden API checks when it starts (exemptHiddenApis); lint only sees the app's target SDK.
     @SuppressLint("BlockedPrivateApi")
     @Suppress("DEPRECATION")
-    private fun enableKeepAwakeFallback(ctx: Context, id: Int) {
+    private fun keepDisplayAwake(ctx: Context, id: Int, mode: Int) {
+        if (mode == WAKE_PHONE) return
         runCatching {
             val pm = ctx.getSystemService(PowerManager::class.java)
             val method = PowerManager::class.java.getDeclaredMethod(
@@ -189,8 +215,10 @@ class LaunchHostService : ILaunchHost.Stub {
             lock.setReferenceCounted(false)
             lock.acquire()
             displayWakeLock = lock
-            Log.i(TAG, "holding display wake lock for display $id")
+            Log.i(TAG, "holding display wake lock for display $id (mode $mode)")
         }.onFailure { Log.w(TAG, "display wake lock failed for display $id", it) }
+
+        if (mode != WAKE_PHYSICAL) return
 
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -373,8 +401,16 @@ class LaunchHostService : ILaunchHost.Stub {
         }
     }
 
+    /** The mode [keepDisplayAwake] (the old boolean) asks for, given the chosen [displayWakeMode]. */
+    private fun effectiveWake(keepDisplayAwake: Boolean): Int =
+        if (keepDisplayAwake && displayWakeMode == WAKE_PHONE) WAKE_PHYSICAL else displayWakeMode
+
     private companion object {
         const val TAG = "AareLaunchHost"
+        /** Wake modes (Settings.standaloneWakeMode): leave it to the phone, virtual display only, also the phone screen. */
+        const val WAKE_PHONE = 0
+        const val WAKE_VIRTUAL = 1
+        const val WAKE_PHYSICAL = 2
         const val SOURCE_TOUCHSCREEN = 0x00001002 // InputDevice.SOURCE_TOUCHSCREEN
         const val SOURCE_KEYBOARD = 0x00000101 // InputDevice.SOURCE_KEYBOARD
         const val INJECT_INPUT_EVENT_MODE_ASYNC = 0

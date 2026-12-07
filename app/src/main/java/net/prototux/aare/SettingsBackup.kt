@@ -60,6 +60,7 @@ object SettingsBackup {
         "assistant_stop" to Type.STRING,
         "phone_screen" to Type.BOOLEAN,
         "standalone_keep_screen_awake" to Type.BOOLEAN,
+        "standalone_wake_mode" to Type.INT,
         "standalone_app_pkgs" to Type.STRING_SET,
         "browser" to Type.BOOLEAN,
         "browser_url" to Type.STRING,

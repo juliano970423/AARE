@@ -86,11 +86,25 @@ class AppLauncher(private val context: Context, key: String = "launch") {
     fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) {
         runCatching { host?.touch(downTime, eventTime, action, x, y, pointerId) }
     }
+    /** A multi-pointer touch (pinch and so on): [ids], [xs] and [ys] list the pointers in the event. */
+    fun touchPointers(downTime: Long, eventTime: Long, action: Int, ids: IntArray, xs: FloatArray, ys: FloatArray) {
+        runCatching { host?.touchPointers(downTime, eventTime, action, ids, xs, ys) }
+    }
     fun key(eventTime: Long, action: Int, keyCode: Int) { runCatching { host?.key(eventTime, action, keyCode) } }
 
     /** Open [uri] in [pkg] on the launched app's display (see [ILaunchHost.view]). False if it couldn't. */
     fun view(uri: String, pkg: String): Boolean =
         runCatching { host?.view(uri, pkg) == true }.onFailure { Log.w(TAG, "view", it) }.getOrDefault(false)
+
+    /** Stop drawing into the car screen's surface, keeping the display and the app running. */
+    fun detach() {
+        runCatching { host?.detach() }
+    }
+
+    /** How the display is kept awake, before [start] (see Settings.standaloneWakeMode). */
+    fun wakeMode(mode: Int) {
+        runCatching { host?.wakeMode(mode) }
+    }
 
     fun release() {
         runCatching { host?.stop() }

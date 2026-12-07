@@ -1478,7 +1478,7 @@ private fun AppGroup(title: String) {
 @Composable
 private fun StandaloneAppsSection(settings: Settings, ctx: android.content.Context) {
     var enabled by remember { mutableStateOf(settings.standaloneApps) }
-    var keepAwake by remember { mutableStateOf(settings.standaloneKeepScreenAwake) }
+    var wakeMode by remember { mutableStateOf(settings.standaloneWakeMode) }
     var mediaVideo by remember { mutableStateOf(settings.mediaVideo) }
     var allowed by remember { mutableStateOf(settings.standaloneAppPackages) }
     var rules by remember { mutableStateOf(settings.standaloneDrivingRules) }
@@ -1494,13 +1494,19 @@ private fun StandaloneAppsSection(settings: Settings, ctx: android.content.Conte
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         }
         if (enabled) {
-            Toggle(
-                stringResource(R.string.standalone_keep_awake_title),
-                stringResource(R.string.standalone_keep_awake_subtitle),
-                keepAwake,
-            ) {
-                keepAwake = it; settings.standaloneKeepScreenAwake = it
+            Choices(
+                stringResource(R.string.standalone_wake_title),
+                listOf(
+                    Settings.STANDALONE_WAKE_VIRTUAL to stringResource(R.string.standalone_wake_virtual),
+                    Settings.STANDALONE_WAKE_PHYSICAL to stringResource(R.string.standalone_wake_physical),
+                    Settings.STANDALONE_WAKE_PHONE to stringResource(R.string.standalone_wake_phone),
+                ),
+                wakeMode.toString(),
+            ) { key ->
+                key.toIntOrNull()?.let { wakeMode = it; settings.standaloneWakeMode = it }
             }
+            Text(stringResource(R.string.standalone_wake_note), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
             Toggle(stringResource(R.string.standalone_media_video_title), stringResource(R.string.standalone_media_video_subtitle), mediaVideo) {
                 mediaVideo = it; settings.mediaVideo = it
             }

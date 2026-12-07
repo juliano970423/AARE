@@ -4,17 +4,18 @@ import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,22 +27,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxWidth
 import net.prototux.aare.R
 import net.prototux.aare.host.CarRuntime
+import net.prototux.aare.launch.AppDisplay
 import net.prototux.aare.launch.AppLauncher
 import net.prototux.aare.media.Placeholder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Hosts an ordinary phone app on the car screen (NewPipe, an emulator, a browser app…). A
@@ -52,6 +51,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * its driving rule says otherwise: the caller decides, through [driving] (false for a navigation
  * app) and [audioOnly]. The privileged core is device-tested; here it just wires the surface,
  * touches, places to open and lifecycle.
+ *
+ * A navigation app gets a [sharedDisplay] instead of one of its own: the same virtual display backs
+ * its dashboard card, and leaving this screen only detaches the surface, so the app (and its route)
+ * keeps running.
  */
 @Composable
 internal fun StandaloneAppScreen(
@@ -71,20 +74,33 @@ internal fun StandaloneAppScreen(
     resumeAfterDrive: Boolean = false,
     /** The car app this is the screen of, which Back is looked up by: a media app's video is its media app's. */
     appId: String = CarRuntime.standaloneId(packageName),
+    /** The runtime's display for this app, shared with its dashboard card (navigation apps): not released here. */
+    sharedDisplay: AppDisplay? = null,
 ) {
     val context = LocalContext.current
-    val launcher = remember(packageName) { AppLauncher(context) }
-    var started by remember(packageName) { mutableStateOf(false) }
+    val ownLauncher = remember(packageName, sharedDisplay) {
+        if (sharedDisplay == null) AppLauncher(context) else null
+    }
+    var startedLocally by remember(packageName) { mutableStateOf(false) }
+    val started = sharedDisplay?.started ?: startedLocally
 
     val backOverride by rememberUpdatedState(onBack)
-    DisposableEffect(packageName) {
+    DisposableEffect(packageName, sharedDisplay) {
         // Hardware / head-unit Back goes to the launched app, unless the caller takes it.
         val back: () -> Boolean = {
             backOverride?.invoke() ?: run {
                 val t = android.os.SystemClock.uptimeMillis()
-                launcher.key(t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
-                launcher.key(t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)
-                launcher.connected
+                if (sharedDisplay != null) {
+                    sharedDisplay.key(t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+                    sharedDisplay.key(t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)
+                    sharedDisplay.hasDisplay
+                } else {
+                    ownLauncher?.let { launcher ->
+                        launcher.key(t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+                        launcher.key(t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)
+                        launcher.connected
+                    } ?: false
+                }
             }
         }
         runtime.registerScreenBack(appId, back)
@@ -92,7 +108,9 @@ internal fun StandaloneAppScreen(
             runtime.unregisterScreenBack(appId, back)
             // A place that never made it (no launcher) mustn't come back on the next, unrelated open.
             runtime.standaloneViews.remove(packageName)
-            launcher.release()
+            // A shared display belongs to the runtime (its dashboard card may show it next): the
+            // surface's own detach keeps the app running. One of its own ends with its screen.
+            ownLauncher?.release()
         }
     }
 
@@ -101,25 +119,38 @@ internal fun StandaloneAppScreen(
     LaunchedEffect(started, pendingView) {
         if (!started || pendingView == null) return@LaunchedEffect
         runtime.standaloneViews.remove(packageName)
-        withContext(Dispatchers.IO) { launcher.view(pendingView, packageName) }
+        withContext(Dispatchers.IO) {
+            if (sharedDisplay != null) sharedDisplay.view(pendingView) else ownLauncher?.view(pendingView, packageName)
+        }
     }
 
     // An app allowed while driving (a navigation app) stays on its display: its keyboard goes back
     // to the phone once driving starts, and to the car screen when parked again.
     val keyboardInCar = !runtime.ui.drivingRestricted
     LaunchedEffect(started, keyboardInCar) {
-        if (started) withContext(Dispatchers.IO) { launcher.keyboardInCar(keyboardInCar) }
+        if (!started) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            if (sharedDisplay != null) sharedDisplay.keyboardInCar(keyboardInCar) else ownLauncher?.keyboardInCar(keyboardInCar)
+        }
     }
 
     Box(modifier.background(Color.Black)) {
         if (!driving) {
-            LaunchedAppSurface(launcher, packageName, runtime.densityDpi, Modifier.fillMaxSize(),
-                start = { surface, w, h -> launcher.keyboardInCar(!runtime.ui.drivingRestricted); launcher.start(surface, w, h, runtime.densityDpi, packageName, runtime.settings.standaloneKeepScreenAwake) },
-                onStarted = { started = it },
-                // Back from a drive: the app kept running on its display, so it gets the new
-                // surface rather than a restart (start() relaunches it, which would end a video, or
-                // the audio an "audio only" app kept playing through the drive).
-                resumeInstead = { started && (resumeAfterDrive || audioOnly) })
+            if (sharedDisplay != null) {
+                SharedAppSurface(sharedDisplay, runtime, Modifier.fillMaxSize())
+            } else if (ownLauncher != null) {
+                LaunchedAppSurface(ownLauncher, packageName, runtime.densityDpi, Modifier.fillMaxSize(),
+                    start = { surface, w, h ->
+                        ownLauncher.keyboardInCar(!runtime.ui.drivingRestricted)
+                        ownLauncher.wakeMode(runtime.settings.standaloneWakeMode)
+                        ownLauncher.start(surface, w, h, runtime.densityDpi, packageName, keepDisplayAwake = false)
+                    },
+                    onStarted = { startedLocally = it },
+                    // Back from a drive: the app kept running on its display, so it gets the new
+                    // surface rather than a restart (start() relaunches it, which would end a video, or
+                    // the audio an "audio only" app kept playing through the drive).
+                    resumeInstead = { startedLocally && (resumeAfterDrive || audioOnly) })
+            }
             // A quiet reminder that this isn't an Android Auto app.
             Text(
                 stringResource(R.string.standalone_not_native),
@@ -128,7 +159,7 @@ internal fun StandaloneAppScreen(
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 3.dp),
             )
-            if (!started) Placeholder(stringResource(R.string.standalone_starting), loading = true)
+            if (sharedDisplay == null && !started) Placeholder(stringResource(R.string.standalone_starting), loading = true)
         } else {
             if (audioOnly) Placeholder(stringResource(R.string.standalone_audio_only_driving), loading = false, icon = Icons.Rounded.Headphones)
             else Placeholder(stringResource(R.string.standalone_paused_driving), loading = false, icon = Icons.Rounded.PauseCircle)
@@ -167,12 +198,14 @@ internal fun LaunchedAppSurface(
     val latestOnStarted by rememberUpdatedState(onStarted)
     val latestDpi by rememberUpdatedState(dpi)
     val latestResumeInstead by rememberUpdatedState(resumeInstead)
+    val surfaceRef = remember(launcher) { AtomicReference<Surface?>(null) }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             TextureView(ctx).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         val surface = Surface(st)
+                        surfaceRef.set(surface)
                         if (latestResumeInstead()) {
                             launcher.resize(surface, w, h, latestDpi)
                             return
@@ -188,33 +221,79 @@ internal fun LaunchedAppSurface(
                         }.apply { isDaemon = true }.start()
                     }
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                        launcher.resize(Surface(st), w, h, latestDpi)
+                        val surface = Surface(st)
+                        surfaceRef.set(surface)
+                        launcher.resize(surface, w, h, latestDpi)
                     }
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
                     override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                 }
             }
         },
-        modifier = modifier,
+        modifier = modifier.pointerInteropFilter { event ->
+            // Every pointer in the event (a map can be pinched, not just panned).
+            val n = event.pointerCount
+            val ids = IntArray(n) { event.getPointerId(it) }
+            val xs = FloatArray(n) { event.getX(it) }
+            val ys = FloatArray(n) { event.getY(it) }
+            launcher.touchPointers(event.downTime, event.eventTime, event.action, ids, xs, ys)
+            true
+        },
     )
-    // Forward the car's touches to the launched app's display (single pointer for now).
-    Box(modifier.pointerInput(packageName) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val t0 = down.uptimeMillis
-            launcher.touch(t0, t0, MotionEvent.ACTION_DOWN, down.position.x, down.position.y, 0)
-            down.consume()
-            while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                if (change.pressed) {
-                    launcher.touch(t0, change.uptimeMillis, MotionEvent.ACTION_MOVE, change.position.x, change.position.y, 0)
-                } else {
-                    launcher.touch(t0, change.uptimeMillis, MotionEvent.ACTION_UP, change.position.x, change.position.y, 0)
-                    change.consume()
-                    break
+}
+
+/**
+ * A launched navigation app's display, as the dashboard card shows it: the same virtual display as
+ * its full-screen view ([AppDisplay]), attached to this card's surface. Leaving the card only
+ * detaches the surface; leaving the app entirely (see CarRuntime) releases the display.
+ */
+@Composable
+internal fun SharedAppSurface(display: AppDisplay, runtime: CarRuntime, modifier: Modifier) {
+    val shown = remember(display) { AtomicBoolean(true) }
+    DisposableEffect(display) {
+        shown.set(true)
+        onDispose { shown.set(false) }
+    }
+    val latestDpi by rememberUpdatedState(runtime.densityDpi)
+    val latestWakeMode by rememberUpdatedState(runtime.settings.standaloneWakeMode)
+    val surfaceRef = remember(display) { AtomicReference<Surface?>(null) }
+    Box(modifier) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            val surface = Surface(st)
+                            surfaceRef.set(surface)
+                            Thread {
+                                if (shown.get()) display.attach(surface, w, h, latestDpi, latestWakeMode)
+                            }.apply { isDaemon = true }.start()
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            val surface = Surface(st)
+                            surfaceRef.set(surface)
+                            Thread {
+                                if (shown.get()) display.attach(surface, w, h, latestDpi, latestWakeMode)
+                            }.apply { isDaemon = true }.start()
+                        }
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            // The display and the app stay; only this surface goes.
+                            surfaceRef.getAndSet(null)?.let { display.detach(it) }
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
                 }
-                change.consume()
-            }
-        }
-    })
+            },
+            modifier = Modifier.fillMaxSize().pointerInteropFilter { event ->
+                val n = event.pointerCount
+                val ids = IntArray(n) { event.getPointerId(it) }
+                val xs = FloatArray(n) { event.getX(it) }
+                val ys = FloatArray(n) { event.getY(it) }
+                display.touchPointers(event.downTime, event.eventTime, event.action, ids, xs, ys)
+                true
+            },
+        )
+        if (!display.started) Placeholder(stringResource(R.string.standalone_starting), loading = true)
+    }
 }

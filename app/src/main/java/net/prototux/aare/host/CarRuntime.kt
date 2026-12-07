@@ -52,6 +52,7 @@ import net.prototux.aare.media.pickDefaultMediaApp
 import net.prototux.aare.mirror.MirrorScreen
 import net.prototux.aare.notify.CarNotificationListener
 import net.prototux.aare.notify.MessagingScreen
+import net.prototux.aare.launch.AppDisplay
 import net.prototux.aare.launch.AppLauncher
 import net.prototux.aare.launch.StandaloneDisplay
 import net.prototux.aare.launch.isNavigationApp
@@ -83,6 +84,7 @@ import net.prototux.aare.ui.car.orderKey
 import net.prototux.aare.ui.car.CarDataScreen
 import net.prototux.aare.ui.car.MediaVideoScreen
 import net.prototux.aare.ui.car.PhoneScreen
+import net.prototux.aare.ui.car.SharedAppSurface
 import net.prototux.aare.ui.car.StandaloneAppScreen
 import net.prototux.aare.ui.car.backClosesPane
 import net.prototux.aare.ui.car.canOpenBeside
@@ -546,8 +548,13 @@ class CarRuntime(
         startHome()
         scope.launch {
             CarNotificationListener.guidance.collect { g ->
-                // A navigation app hosted on the car screen shows its own guidance.
-                val shown = g?.takeUnless { p -> ui.apps.any { it.kind == CarAppKind.NAVIGATION && it.packageName == p.packageName } }
+                // A navigation app hosted on the car screen shows its own guidance (car app or launched).
+                val shown = g?.takeUnless { p ->
+                    ui.apps.any {
+                        it.packageName == p.packageName &&
+                            (it.kind == CarAppKind.NAVIGATION || (it.kind == CarAppKind.STANDALONE && it.isNavigation))
+                    }
+                }
                 ui.phoneGuidance = shown
                 onPhoneGuidance?.invoke(shown)
             }
@@ -580,6 +587,8 @@ class CarRuntime(
         finished.clear()
         clusterConnections.values.forEach { it.release() }
         clusterConnections.clear()
+        appDisplays.values.forEach { it.release() }
+        appDisplays.clear()
         if (ownsMedia) media.release()
     }
 
@@ -611,6 +620,11 @@ class CarRuntime(
     private fun applyApps(found: List<CarAppInfo>, messaging: List<PhoneApp>) {
         val hidden = settings.hiddenApps
         val assistantPkg = assistantPackage()
+        // A display outlives the app's screens, so drop the ones the user no longer allows here.
+        val allowed = settings.standaloneAppPackages
+        appDisplays.entries.removeAll { (pkg, display) ->
+            if (pkg in allowed) false else { display.release(); true }
+        }
         carApps.clear()
         val entries = ArrayList<CarAppEntry>()
         for (app in found) {
@@ -778,6 +792,16 @@ class CarRuntime(
      * app's display once it's up (see StandaloneAppScreen). Main thread.
      */
     val standaloneViews = mutableStateMapOf<String, String>()
+
+    /**
+     * The one virtual display of each launched navigation app, by package: its dashboard card and
+     * its full-screen view share it (see [SharedAppSurface] and [StandaloneAppScreen]), so moving
+     * between them doesn't restart the app and its route. Main thread.
+     */
+    private val appDisplays = HashMap<String, AppDisplay>()
+
+    /** The display for [pkg], created on first use (nothing runs until a surface attaches). Main thread. */
+    private fun appDisplay(pkg: String): AppDisplay = appDisplays.getOrPut(pkg) { AppDisplay(context, pkg) }
 
     /** Opens the launched phone app [entry] full screen and has it open [uri] there. */
     private fun viewStandalone(entry: CarAppEntry, uri: String) {
@@ -1149,8 +1173,10 @@ class CarRuntime(
                                 val shown = standaloneDisplay(settings.standaloneDrivingRules[app.packageName],
                                     ui.drivingRestricted, navigation = app.isNavigation)
                                 // Parked only also means its sound stops: see playbackGuard.
+                                // A navigation app's display is shared with its dashboard card.
                                 StandaloneAppScreen(this, shown != StandaloneDisplay.SHOWN, app.packageName, mod,
-                                    audioOnly = shown == StandaloneDisplay.AUDIO_ONLY)
+                                    audioOnly = shown == StandaloneDisplay.AUDIO_ONLY,
+                                    sharedDisplay = if (app.isNavigation) appDisplay(app.packageName) else null)
                             }
                             CarAppKind.BROWSER -> BrowserScreen(this, ui.drivingRestricted, settings.browserUrl, mod)
                             CarAppKind.CAR_DATA -> CarDataScreen(mod)
@@ -1163,11 +1189,17 @@ class CarRuntime(
                         }
                     },
                     navMap = { app, mod ->
-                        val info = carApps[app.id]
-                        if (info != null && !AppQuirks.dashboardNavigationSupported(info.packageName, info.versionCode)) {
-                            CarAppLauncherCard(info, mod) { actions.openApp(app) }
+                        if (app.kind == CarAppKind.STANDALONE) {
+                            // A phone navigation app: its own display, the same one its full screen
+                            // uses, so the map here is live and opening it doesn't restart it.
+                            SharedAppSurface(appDisplay(app.packageName), this, mod)
                         } else {
-                            shownConnection(app.id)?.let { CarAppScreen(it, this, mod, compact = true, onOpen = { actions.openApp(app) }) }
+                            val info = carApps[app.id]
+                            if (info != null && !AppQuirks.dashboardNavigationSupported(info.packageName, info.versionCode)) {
+                                CarAppLauncherCard(info, mod) { actions.openApp(app) }
+                            } else {
+                                shownConnection(app.id)?.let { CarAppScreen(it, this, mod, compact = true, onOpen = { actions.openApp(app) }) }
+                            }
                         }
                     },
                     // The assistant bar can sit over a navigation app's map: solid in a glass theme.

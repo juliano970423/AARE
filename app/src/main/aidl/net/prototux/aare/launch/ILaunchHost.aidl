@@ -17,8 +17,21 @@ interface ILaunchHost {
     /** The car screen's surface changed size (new [surface]/size). */
     void resize(in Surface surface, int width, int height, int dpi) = 2;
 
+    /**
+     * Stop drawing into the car screen's surface, keeping the display and the app alive: for a
+     * navigation app shown on the dashboard card and full screen in turn (one display, moving).
+     */
+    void detach() = 9;
+
     /** Inject a touch (MotionEvent) at car-screen coordinates into the launched app's display. */
     void touch(long downTime, long eventTime, int action, float x, float y, int pointerId) = 3;
+
+    /**
+     * Inject a multi-pointer touch: [pointerIds], [xs] and [ys] list the pointers in the event (so a
+     * map can be pinched), and [action] is the MotionEvent action (with the pointer index bits for
+     * ACTION_POINTER_DOWN/UP). Car-screen pixels.
+     */
+    void touchPointers(long downTime, long eventTime, int action, in int[] pointerIds, in float[] xs, in float[] ys) = 11;
 
     /** Inject a key (e.g. Back) into the launched app's display. */
     void key(long eventTime, int action, int keyCode) = 4;
@@ -45,6 +58,13 @@ interface ILaunchHost {
      * [start] or [startAssistant] creates next, and the current one. Default: the phone.
      */
     void keyboardInCar(boolean inCar) = 8;
+
+    /**
+     * How a launched display is kept alive (see Settings.standaloneWakeMode): 0 the phone decides
+     * (no wake lock), 1 hold the virtual display awake only, 2 that plus waking the physical screen
+     * when it goes off (for phones whose virtual displays stop with it).
+     */
+    void wakeMode(int mode) = 10;
 
     /** Turns the phone's location on or off, as the shell may. False if it can't. */
     boolean setLocationEnabled(boolean on) = 15;

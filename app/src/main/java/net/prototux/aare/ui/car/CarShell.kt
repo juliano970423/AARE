@@ -250,7 +250,7 @@ private fun SplitPane(
                     .onTouched { actions.focusPane(CarPane.SECONDARY) },
             ) {
                 CompositionLocalProvider(LocalInSplitPane provides true) { appContent(secondary, Modifier.fillMaxSize()) }
-                if (hasCloseButton(secondary.kind)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                if (hasCloseButton(secondary)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
                     RoundIcon(Icons.Rounded.Close, stringResource(R.string.car_split_close), filled = false) { actions.closeSplit() }
                 }
             }
@@ -337,7 +337,7 @@ private fun RailContent(state: CarUiState, actions: CarActions, horizontal: Bool
     // launcher) because it's the one place reachable without leaving the app that's already open.
     fun beside(app: CarAppEntry?): (() -> Unit)? {
         val primaryId = (state.screen as? CarScreen.App)?.appId
-        if (app == null || primaryId == null || app.id == primaryId || !state.splitScreenSetting || !canOpenBeside(app.kind)) return null
+        if (app == null || primaryId == null || app.id == primaryId || !state.splitScreenSetting || !canOpenBeside(app)) return null
         return { actions.openBeside(app) }
     }
     // Like Android Auto's taskbar: the apps used last, besides the fixed ones (one on a side rail, for height).

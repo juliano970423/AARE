@@ -442,6 +442,16 @@ class Settings(context: Context) {
         set(v) = prefs.edit { putInt("standalone_wake_mode", v) }
 
     /**
+     * Open a navigating phone app on the car screen as soon as the car connects (see
+     * [standaloneWakeMode]): a navigation app ([isStandaloneNavigation]) already guiding on the
+     * phone goes full screen once per connection, while the driver is still on the dashboard.
+     * Otherwise it only takes the dashboard map slot, like a hosted navigation app.
+     */
+    var autoOpenNav: Boolean
+        get() = prefs.getBoolean("auto_open_nav", true)
+        set(v) = prefs.edit { putBoolean("auto_open_nav", v) }
+
+    /**
      * Offer "Show video" on the car's media screen: the media app itself is launched on the car screen
      * (as [standaloneApps] are, so it needs them on and root or Shizuku), parked only.
      */

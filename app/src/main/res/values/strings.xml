@@ -617,6 +617,8 @@
     <string name="standalone_wake_physical">Also the phone</string>
     <string name="standalone_wake_phone">Phone decides</string>
     <string name="standalone_wake_note">Car screen only keeps the app awake while the phone\'s own screen can be turned off or locked. If the car screen goes black when the phone sleeps, choose "Also the phone".</string>
+    <string name="standalone_auto_open_title">Open navigation automatically</string>
+    <string name="standalone_auto_open_subtitle">When the car connects while a navigation app is guiding on the phone, open it full screen. Otherwise it only takes the dashboard map slot.</string>
     <string name="standalone_need_root">Needs root or Shizuku. Set one up in Audio settings, then come back.</string>
     <string name="standalone_not_native">Not an Android Auto app · parked use</string>
     <string name="standalone_starting">Starting…</string>

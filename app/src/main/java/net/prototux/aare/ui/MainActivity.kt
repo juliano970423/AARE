@@ -1479,6 +1479,7 @@ private fun AppGroup(title: String) {
 private fun StandaloneAppsSection(settings: Settings, ctx: android.content.Context) {
     var enabled by remember { mutableStateOf(settings.standaloneApps) }
     var wakeMode by remember { mutableStateOf(settings.standaloneWakeMode) }
+    var autoOpenNav by remember { mutableStateOf(settings.autoOpenNav) }
     var mediaVideo by remember { mutableStateOf(settings.mediaVideo) }
     var allowed by remember { mutableStateOf(settings.standaloneAppPackages) }
     var rules by remember { mutableStateOf(settings.standaloneDrivingRules) }
@@ -1507,6 +1508,9 @@ private fun StandaloneAppsSection(settings: Settings, ctx: android.content.Conte
             }
             Text(stringResource(R.string.standalone_wake_note), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+            Toggle(stringResource(R.string.standalone_auto_open_title), stringResource(R.string.standalone_auto_open_subtitle), autoOpenNav) {
+                autoOpenNav = it; settings.autoOpenNav = it
+            }
             Toggle(stringResource(R.string.standalone_media_video_title), stringResource(R.string.standalone_media_video_subtitle), mediaVideo) {
                 mediaVideo = it; settings.mediaVideo = it
             }

@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -246,9 +247,12 @@ internal fun LaunchedAppSurface(
  * A launched navigation app's display, as the dashboard card shows it: the same virtual display as
  * its full-screen view ([AppDisplay]), attached to this card's surface. Leaving the card only
  * detaches the surface; leaving the app entirely (see CarRuntime) releases the display.
+ *
+ * Like a hosted navigation card ([CarAppScreen] compact), the whole card opens the app full screen
+ * ([onOpen]) instead of going to the map: the map on the card isn't interactive.
  */
 @Composable
-internal fun SharedAppSurface(display: AppDisplay, runtime: CarRuntime, modifier: Modifier) {
+internal fun SharedAppSurface(display: AppDisplay, runtime: CarRuntime, modifier: Modifier, onOpen: (() -> Unit)? = null) {
     val shown = remember(display) { AtomicBoolean(true) }
     DisposableEffect(display) {
         shown.set(true)
@@ -295,5 +299,6 @@ internal fun SharedAppSurface(display: AppDisplay, runtime: CarRuntime, modifier
             },
         )
         if (!display.started) Placeholder(stringResource(R.string.standalone_starting), loading = true)
+        if (onOpen != null) Box(Modifier.fillMaxSize().carClickable(RectangleShape, onClick = onOpen))
     }
 }

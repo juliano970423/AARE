@@ -35,6 +35,18 @@ class CarSplitTest {
     }
 
     @Test
+    fun aLaunchedNavigationAppCanTakeTheSecondPaneButNoOtherLaunchedApp() {
+        val nav = CarAppEntry("standalone:maps", "maps", "Maps", null, CarAppKind.STANDALONE, isNavigation = true)
+        val video = CarAppEntry("standalone:video", "video", "Video", null, CarAppKind.STANDALONE)
+        assertTrue(nav.isNavigationLike())
+        assertFalse(video.isNavigationLike())
+        assertTrue(canOpenBeside(nav))
+        assertFalse(canOpenBeside(video))
+        assertFalse(hasCloseButton(nav))
+        assertTrue(hasCloseButton(video))
+    }
+
+    @Test
     fun dragSnapsToTheNearestThirdHalfOrTwoThirds() {
         assertEquals(1f / 3f, snapSplitRatio(0.30f), 0.0001f)
         assertEquals(0.5f, snapSplitRatio(0.46f), 0.0001f)

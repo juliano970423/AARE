@@ -35,6 +35,14 @@ class CarAppEntry(
     val isNavigation: Boolean = kind == CarAppKind.NAVIGATION,
 )
 
+/**
+ * Takes the navigation app's place (rail, dashboard, "navigate to"): a hosted navigation app, or
+ * a phone navigation app launched on the car screen ([CarAppKind.STANDALONE] with [CarAppEntry.isNavigation]).
+ * Rendering differs (a car template vs. the phone's own picture on a virtual display); every
+ * behavior around it is shared.
+ */
+fun CarAppEntry.isNavigationLike(): Boolean = kind == CarAppKind.NAVIGATION || isNavigation
+
 @Stable
 class NowPlaying(
     val appId: String,

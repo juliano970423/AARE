@@ -88,6 +88,7 @@ import net.prototux.aare.ui.car.SharedAppSurface
 import net.prototux.aare.ui.car.StandaloneAppScreen
 import net.prototux.aare.ui.car.backClosesPane
 import net.prototux.aare.ui.car.canOpenBeside
+import net.prototux.aare.ui.car.isNavigationLike
 import net.prototux.aare.ui.car.leftAlone
 import net.prototux.aare.ui.car.messageApp
 import net.prototux.aare.ui.car.openInPanes
@@ -524,6 +525,7 @@ class CarRuntime(
 
     fun start() {
         running += this
+        autoNavDone = false
         // Messages, directions and now playing all need the listener bound: make sure it is.
         CarNotificationListener.rebind(context)
         applyScreenSettings()
@@ -548,15 +550,18 @@ class CarRuntime(
         startHome()
         scope.launch {
             CarNotificationListener.guidance.collect { g ->
-                // A navigation app hosted on the car screen shows its own guidance (car app or launched).
-                val shown = g?.takeUnless { p ->
-                    ui.apps.any {
-                        it.packageName == p.packageName &&
-                            (it.kind == CarAppKind.NAVIGATION || (it.kind == CarAppKind.STANDALONE && it.isNavigation))
-                    }
+                // A navigation-like app on the car screen shows its own guidance: a car template,
+                // or the launched phone app on its virtual display (which also takes the map slot,
+                // as a hosted app's trip does).
+                val onScreen = g?.let { guidance ->
+                    ui.apps.firstOrNull { it.packageName == guidance.packageName && it.isNavigationLike() }
                 }
-                ui.phoneGuidance = shown
-                onPhoneGuidance?.invoke(shown)
+                if (g != null && onScreen?.kind == CarAppKind.STANDALONE) {
+                    noteNavigationActivity(onScreen)
+                    autoOpenNav(onScreen)
+                }
+                ui.phoneGuidance = g.takeUnless { onScreen != null }
+                onPhoneGuidance?.invoke(ui.phoneGuidance)
             }
         }
         scope.launch {
@@ -806,8 +811,38 @@ class CarRuntime(
     /** Opens the launched phone app [entry] full screen and has it open [uri] there. */
     private fun viewStandalone(entry: CarAppEntry, uri: String) {
         standaloneViews[entry.packageName] = uri
+        showStandaloneNav(entry)
+    }
+
+    /** Shows the launched navigation app [entry] full screen (its display attaches on its surface). */
+    private fun showStandaloneNav(entry: CarAppEntry) {
         ui.activeNavAppId = entry.id
+        settings.lastNavApp = entry.packageName
         ui.screen = CarScreen.App(entry.id)
+    }
+
+    /**
+     * A launched navigation app started navigating (on the phone): it takes the map slot, like a
+     * hosted app reporting [navigationStarted]. Main thread.
+     */
+    private fun noteNavigationActivity(entry: CarAppEntry) {
+        ui.activeNavAppId = entry.id
+        settings.lastNavApp = entry.packageName
+    }
+
+    /**
+     * Opens [entry] full screen once per connection, when it starts guiding as the car connects
+     * (see Settings.autoOpenNav). Later guidance never pulls the driver out of an app: once the
+     * driver is somewhere else, the offer for this connection is over.
+     */
+    private var autoNavDone = false
+
+    private fun autoOpenNav(entry: CarAppEntry) {
+        if (autoNavDone) return
+        if (ui.screen != CarScreen.Dashboard) { autoNavDone = true; return }
+        if (!settings.autoOpenNav) return
+        autoNavDone = true
+        showStandaloneNav(entry)
     }
 
     /** Phone calls for the car's call card: polled, as no telephony listener needs fewer permissions. */
@@ -940,8 +975,6 @@ class CarRuntime(
         ui.focusedPane = panes.focused
     }
 
-    private fun CarAppEntry.isNavigationLike() = kind == CarAppKind.NAVIGATION || (kind == CarAppKind.STANDALONE && isNavigation)
-
     /** Whether [appId] is on screen, alone or in one of the panes. */
     private fun shows(appId: String): Boolean =
         (ui.screen as? CarScreen.App)?.let { it.appId == appId || ui.secondaryAppId == appId } == true
@@ -998,7 +1031,7 @@ class CarRuntime(
 
         override fun openBeside(app: CarAppEntry) {
             val primaryId = (ui.screen as? CarScreen.App)?.appId
-            if (primaryId == null || app.id == primaryId || !ui.splitScreenSetting || !canOpenBeside(app.kind)) return
+            if (primaryId == null || app.id == primaryId || !ui.splitScreenSetting || !canOpenBeside(app)) return
             start(app, beside = true)
             // The ratio isn't reset here: reopening a split during the same session resumes at the
             // width the driver last chose, rather than snapping back to an even half every time.
@@ -1191,8 +1224,9 @@ class CarRuntime(
                     navMap = { app, mod ->
                         if (app.kind == CarAppKind.STANDALONE) {
                             // A phone navigation app: its own display, the same one its full screen
-                            // uses, so the map here is live and opening it doesn't restart it.
-                            SharedAppSurface(appDisplay(app.packageName), this, mod)
+                            // uses, so the map here is live and opening it doesn't restart it. The
+                            // whole card opens it full screen, like a hosted navigation card.
+                            SharedAppSurface(appDisplay(app.packageName), this, mod, onOpen = { actions.openApp(app) })
                         } else {
                             val info = carApps[app.id]
                             if (info != null && !AppQuirks.dashboardNavigationSupported(info.packageName, info.versionCode)) {

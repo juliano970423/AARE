@@ -549,20 +549,7 @@ class CarRuntime(
         scope.launch { watchDashboardInfo() }
         startHome()
         scope.launch {
-            CarNotificationListener.guidance.collect { g ->
-                // A navigation-like app on the car screen shows its own guidance: a car template,
-                // or the launched phone app on its virtual display (which also takes the map slot,
-                // as a hosted app's trip does).
-                val onScreen = g?.let { guidance ->
-                    ui.apps.firstOrNull { it.packageName == guidance.packageName && it.isNavigationLike() }
-                }
-                if (g != null && onScreen?.kind == CarAppKind.STANDALONE) {
-                    noteNavigationActivity(onScreen)
-                    autoOpenNav(onScreen)
-                }
-                ui.phoneGuidance = g.takeUnless { onScreen != null }
-                onPhoneGuidance?.invoke(ui.phoneGuidance)
-            }
+            CarNotificationListener.guidance.collect { updateGuidance(it) }
         }
         scope.launch {
             media.playback.collectLatest { p ->
@@ -721,6 +708,9 @@ class CarRuntime(
             else null
             ui.activeMediaAppId = (lastPicked ?: fallback)?.id
         }
+        // The app list arrived after the guidance did (or changed under it): map the phone's
+        // navigation notification again now that the entries exist.
+        lastGuidance?.let { updateGuidance(it) }
     }
 
     /** The weather (every 30 minutes) and the next calendar event (every 5), for the rail and the dashboard. */
@@ -790,6 +780,30 @@ class CarRuntime(
         ui.activeNavAppId = nav.id
         showApp(nav.id)
         return true
+    }
+
+    /**
+     * The phone's latest navigation notification (see [updateGuidance]): kept so the mapping can
+     * run again once the app list loads (Main thread).
+     */
+    private var lastGuidance: PhoneGuidance? = null
+
+    /**
+     * Maps the phone's navigation notification onto the car: a navigation-like app on the car
+     * screen shows its own guidance (a car template, or the launched phone app on its virtual
+     * display, which also takes the map slot, as a hosted app's trip does). Main thread.
+     */
+    private fun updateGuidance(g: PhoneGuidance?) {
+        lastGuidance = g
+        val onScreen = g?.let { guidance ->
+            ui.apps.firstOrNull { it.packageName == guidance.packageName && it.isNavigationLike() }
+        }
+        if (g != null && onScreen?.kind == CarAppKind.STANDALONE) {
+            noteNavigationActivity(onScreen)
+            autoOpenNav(onScreen)
+        }
+        ui.phoneGuidance = g.takeUnless { onScreen != null }
+        onPhoneGuidance?.invoke(ui.phoneGuidance)
     }
 
     /**

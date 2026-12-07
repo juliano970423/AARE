@@ -276,13 +276,78 @@ class LaunchHostService : ILaunchHost.Stub {
         (cmd.exitValue() == 0).also { if (!it) Log.w(TAG, "location not switched: $out") }
     }.onFailure { Log.w(TAG, "location not switched: ${it.message}") }.getOrDefault(false)
 
-    /** Launch [pkg]'s main activity onto [onDisplay]. */
+    /**
+     * Launch [pkg]'s main activity onto [onDisplay]. When the app already has a live task (a
+     * navigation running on the phone), that task moves to the display instead: starting it over
+     * with CLEAR_TASK would end its route.
+     */
     @SuppressLint("QueryPermissionsNeeded")
     private fun launch(ctx: Context, pkg: String, onDisplay: Int): Boolean = runCatching {
+        if (moveLiveTask(pkg, onDisplay)) return true
         val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) ?: return false
         startOn(ctx, intent, ActivityOptions.makeBasic().setLaunchDisplayId(onDisplay).toBundle())
     }.onFailure { Log.w(TAG, "startActivity($pkg) failed: ${it.message}") }.getOrDefault(false)
+
+    /**
+     * Brings [pkg]'s live task onto [onDisplay] (its navigation keeps running: the task, not a new
+     * activity, moves). True when there is nothing to do (already there) or the move worked; false
+     * when there is no live task or it couldn't move, and the caller starts the app fresh.
+     */
+    private fun moveLiveTask(pkg: String, onDisplay: Int): Boolean = runCatching {
+        val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) ?: return false
+        val infos = atm.javaClass.getMethod("getAllRootTaskInfos").invoke(atm) as? List<*> ?: return false
+        for (info in infos) {
+            info ?: continue
+            if (!taskHasPackage(info, pkg)) continue
+            val taskId = taskIdOf(info) ?: continue
+            if (taskDisplay(info) == onDisplay) return true
+            val moved = runCatching {
+                atm.javaClass.getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(atm, taskId, onDisplay)
+                true
+            }.recoverCatching {
+                // Before the root-task call: moved a task by id.
+                atm.javaClass.getMethod("moveTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(atm, taskId, onDisplay)
+                true
+            }.getOrDefault(false)
+            if (!moved) continue
+            runCatching {
+                atm.javaClass.getMethod("moveTaskToFront", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(atm, taskId, 0)
+            }
+            Log.i(TAG, "moved $pkg task $taskId to display $onDisplay")
+            return true
+        }
+        false
+    }.onFailure { Log.w(TAG, "move $pkg to display $onDisplay failed: ${(it.cause ?: it).message}") }.getOrDefault(false)
+
+    /** Whether [rootTask] (a RootTaskInfo) belongs to [pkg]: one of its child tasks' top activities is its. */
+    private fun taskHasPackage(rootTask: Any, pkg: String): Boolean {
+        val names = runCatching { rootTask.javaClass.getField("childTaskNames").get(rootTask) }.getOrNull()
+        val items = (names as? Array<*>)?.toList() ?: return false
+        return items.any { n ->
+            when (n) {
+                null -> false
+                is String -> n == pkg || n.startsWith("$pkg/")
+                else -> runCatching { n.javaClass.getMethod("getPackageName").invoke(n) as? String }.getOrNull() == pkg
+            }
+        }
+    }
+
+    /** [rootTask]'s (a RootTaskInfo) own id, or its single child task's. Null when neither reads. */
+    private fun taskIdOf(rootTask: Any): Int? {
+        runCatching { rootTask.javaClass.getField("taskId").getInt(rootTask) }.getOrNull()?.let { return it }
+        return runCatching {
+            (rootTask.javaClass.getField("childTaskIds").get(rootTask) as? IntArray)?.firstOrNull()
+        }.getOrNull()
+    }
+
+    /** [rootTask]'s (a RootTaskInfo) display, or -1. */
+    private fun taskDisplay(rootTask: Any): Int = runCatching {
+        rootTask.javaClass.getField("displayId").getInt(rootTask)
+    }.getOrDefault(-1)
 
     /**
      * Open [pkg]'s voice UI onto [onDisplay] (what the voice button asks of an assistant, as
@@ -396,7 +461,7 @@ class LaunchHostService : ILaunchHost.Stub {
                 "Landroid/app/ProfilerInfo;", "Landroid/hardware/input/InputManager;", "Landroid/hardware/input/InputManagerGlobal;",
                 "Landroid/hardware/display/DisplayManager;", "Landroid/os/PowerManager;",
                 "Landroid/view/MotionEvent;", "Landroid/view/KeyEvent;",
-                "Landroid/os/ServiceManager;", "Landroid/view/IWindowManager", "Landroid/app/ActivityTaskManager", "Landroid/app/IActivityTaskManager", "Landroid/app/TaskInfo;",
+                "Landroid/os/ServiceManager;", "Landroid/view/IWindowManager", "Landroid/app/ActivityTaskManager", "Landroid/app/IActivityTaskManager", "Landroid/app/TaskInfo;", "Landroid/app/RootTaskInfo;",
             )
         }
     }

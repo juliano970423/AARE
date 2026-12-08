@@ -415,15 +415,36 @@ class LaunchHostService : ILaunchHost.Stub {
             atm.javaClass.getMethod("moveTaskToFront", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 .invoke(atm, taskId, 0)
         }
-        // A task arriving in picture-in-picture (or another non-fullscreen mode) would only fill a
-        // corner of the car screen: ask for fullscreen too. Fullscreen tasks are unaffected.
-        runCatching {
-            atm.javaClass.getMethod(
-                "setTaskWindowingMode",
-                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
-            ).invoke(atm, taskId, 1 /* WINDOWING_MODE_FULLSCREEN */, true)
-        }.onFailure { Log.w(TAG, "task $taskId kept its windowing mode: ${(it.cause ?: it).message}") }
+        unpinToFullscreen(atm, taskId)
         Log.i(TAG, "moved task $taskId to display $onDisplay")
+        return true
+    }
+
+    /**
+     * A task arriving in picture-in-picture (or another non-fullscreen mode) would only fill a
+     * corner of the car screen: ask for fullscreen too. Fullscreen tasks are unaffected.
+     *
+     * The call's shape drifts between versions (on this Android 17 build the classic
+     * `(int, int, boolean)` isn't there), so resolve it by name and arity instead of one fixed
+     * signature; when nothing matches, log the shapes that exist so the next run says what to call.
+     */
+    private fun unpinToFullscreen(atm: Any, taskId: Int) {
+        val int = Int::class.javaPrimitiveType
+        val bool = Boolean::class.javaPrimitiveType
+        val m = runCatching { atm.javaClass.getMethod("setTaskWindowingMode", int, int, bool) }.getOrNull()
+            ?: runCatching { atm.javaClass.getMethod("setTaskWindowingMode", int, int) }.getOrNull()
+        if (m == null) {
+            val shapes = atm.javaClass.methods
+                .filter { it.name.contains("WindowingMode", ignoreCase = true) }
+                .joinToString { it.name + it.parameterTypes.joinToString(",", "(", ")") { t -> t.simpleName } }
+            Log.w(TAG, "task $taskId kept its windowing mode: no setTaskWindowingMode(int,int[,boolean]); have: $shapes")
+            return
+        }
+        runCatching {
+            // WINDOWING_MODE_FULLSCREEN is 1 on every version; toTop only exists on the 3-arg shape.
+            if (m.parameterTypes.size == 3) m.invoke(atm, taskId, 1, true) else m.invoke(atm, taskId, 1)
+        }.onFailure { Log.w(TAG, "task $taskId kept its windowing mode: ${(it.cause ?: it).message}") }
+    }
         return true
     }
 

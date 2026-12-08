@@ -298,23 +298,27 @@ class LaunchHostService : ILaunchHost.Stub {
         val atm = runCatching { Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) }
             .onFailure { Log.w(TAG, "move $pkg: no task manager: ${(it.cause ?: it).message}") }
             .getOrNull() ?: return false
-        findRecentTask(atm, pkg)?.let { taskId ->
-            if (moveTaskTo(atm, taskId, onDisplay)) return true
+        val tasks = findRecentTasks(atm, pkg).ifEmpty { findRootTasks(atm, pkg) }
+        if (tasks.isEmpty()) {
+            Log.i(TAG, "move $pkg: no live task, fresh launch on display $onDisplay")
+            return false
         }
-        findRootTask(atm, pkg)?.let { taskId ->
-            if (moveTaskTo(atm, taskId, onDisplay)) return true
+        Log.i(TAG, "move $pkg: moving tasks $tasks to display $onDisplay")
+        var moved = false
+        // Bottom first, so the original stacking ends up the same way up (each move also fronts it).
+        for (taskId in tasks.asReversed()) {
+            if (moveTaskTo(atm, taskId, onDisplay)) moved = true
         }
-        Log.i(TAG, "move $pkg: no live task, fresh launch on display $onDisplay")
-        return false
+        return moved
     }
 
     /**
-     * L1: the task running [pkg]'s top activity, via getTasks. RecentTaskInfo is public API (public
-     * class, public topActivity/taskId), so no hidden field names are involved; only the service
-     * call itself is tried in the shapes versions have it in. Null when the call isn't there or
-     * nothing matches.
+     * L1: the tasks running [pkg]'s top activities, via getTasks. RecentTaskInfo is public API
+     * (public class, public topActivity/taskId), so no hidden field names are involved; only the
+     * service call itself is tried in the shapes versions have it in. Empty when the call isn't
+     * there or nothing matches, topmost first.
      */
-    private fun findRecentTask(atm: Any, pkg: String): Int? {
+    private fun findRecentTasks(atm: Any, pkg: String): List<Int> {
         val argSets = listOf(arrayOf<Any?>(100), arrayOf<Any?>(100, 0), arrayOf<Any?>(100, 0, 0))
         val raw = argSets.firstNotNullOfOrNull { args ->
             runCatching {
@@ -323,50 +327,45 @@ class LaunchHostService : ILaunchHost.Stub {
             }.getOrNull()
         } ?: run {
             Log.i(TAG, "move $pkg: L1 getTasks unavailable")
-            return null
+            return emptyList()
         }
         val tasks: List<*> = when (raw) {
             is List<*> -> raw
             else -> runCatching { raw.javaClass.getMethod("getList").invoke(raw) as? List<*> }.getOrNull() ?: run {
                 Log.i(TAG, "move $pkg: L1 no task list")
-                return null
+                return emptyList()
             }
         }
-        val match = tasks.firstNotNullOfOrNull { task ->
-            task ?: return@firstNotNullOfOrNull null
+        val matches = tasks.mapNotNull { task ->
+            task ?: return@mapNotNull null
             val top = runCatching { task.javaClass.getField("topActivity").get(task) }.getOrNull()
-                ?: return@firstNotNullOfOrNull null
+                ?: return@mapNotNull null
             val topPkg = runCatching { top.javaClass.getMethod("getPackageName").invoke(top) as? String }.getOrNull()
             if (topPkg == pkg) runCatching { task.javaClass.getField("taskId").getInt(task) }.getOrNull() else null
         }
-        if (match == null) Log.i(TAG, "move $pkg: L1 scanned ${tasks.size} recent tasks, no match")
-        return match
+        if (matches.isEmpty()) Log.i(TAG, "move $pkg: L1 scanned ${tasks.size} recent tasks, no match")
+        return matches
     }
 
     /**
      * L2: field-agnostic RootTaskInfo scan (a backup for versions whose getTasks won't answer):
-     * any field mentioning [pkg] marks its task, whatever the fields are called. Null when nothing
-     * matches.
+     * every task mentioning [pkg] in any of its fields, topmost first. Empty when nothing matches.
      */
-    private fun findRootTask(atm: Any, pkg: String): Int? {
+    private fun findRootTasks(atm: Any, pkg: String): List<Int> {
         val infos = runCatching { atm.javaClass.getMethod("getAllRootTaskInfos").invoke(atm) as? List<*> }
             .getOrNull() ?: run {
                 Log.i(TAG, "move $pkg: L2 getAllRootTaskInfos unavailable")
-                return null
+                return emptyList()
             }
         if (infos.isNullOrEmpty()) {
             Log.i(TAG, "move $pkg: L2 no root tasks")
-            return null
+            return emptyList()
         }
-        var mentioned = 0
-        for (info in infos) {
-            info ?: continue
-            if (!taskMentionsPackage(info, pkg)) continue
-            mentioned++
-            taskIdOf(info)?.let { return it }
+        val matches = infos.mapNotNull { info ->
+            info?.takeIf { taskMentionsPackage(it, pkg) }?.let { taskIdOf(it) }
         }
-        Log.i(TAG, "move $pkg: L2 scanned ${infos.size} root tasks, $mentioned mention it")
-        return null
+        Log.i(TAG, "move $pkg: L2 scanned ${infos.size} root tasks, ${matches.size} match: $matches")
+        return matches
     }
 
     /** Whether [rootTask] mentions [pkg] in any of its fields (names, components, flattened text). */

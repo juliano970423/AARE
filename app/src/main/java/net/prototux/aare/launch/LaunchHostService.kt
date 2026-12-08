@@ -415,6 +415,14 @@ class LaunchHostService : ILaunchHost.Stub {
             atm.javaClass.getMethod("moveTaskToFront", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 .invoke(atm, taskId, 0)
         }
+        // A task arriving in picture-in-picture (or another non-fullscreen mode) would only fill a
+        // corner of the car screen: ask for fullscreen too. Fullscreen tasks are unaffected.
+        runCatching {
+            atm.javaClass.getMethod(
+                "setTaskWindowingMode",
+                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            ).invoke(atm, taskId, 1 /* WINDOWING_MODE_FULLSCREEN */, true)
+        }.onFailure { Log.w(TAG, "task $taskId kept its windowing mode: ${(it.cause ?: it).message}") }
         Log.i(TAG, "moved task $taskId to display $onDisplay")
         return true
     }

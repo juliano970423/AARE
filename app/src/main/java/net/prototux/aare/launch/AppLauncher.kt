@@ -83,9 +83,6 @@ class AppLauncher(private val context: Context, key: String = "launch") {
     fun keyboardInCar(inCar: Boolean) { runCatching { host?.keyboardInCar(inCar) } }
 
     fun resize(surface: Surface, width: Int, height: Int, dpi: Int) { runCatching { host?.resize(surface, width, height, dpi) } }
-    fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) {
-        runCatching { host?.touch(downTime, eventTime, action, x, y, pointerId) }
-    }
     /** A multi-pointer touch (pinch and so on): [ids], [xs] and [ys] list the pointers in the event. */
     fun touchPointers(downTime: Long, eventTime: Long, action: Int, ids: IntArray, xs: FloatArray, ys: FloatArray) {
         runCatching { host?.touchPointers(downTime, eventTime, action, ids, xs, ys) }

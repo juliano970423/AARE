@@ -610,8 +610,6 @@
     <string name="standalone_section_warning">These are not Android Auto apps: AARE shows their normal phone screen, by default only while parked, and needs root or Shizuku. Use at your own risk.</string>
     <string name="standalone_toggle_title">Launch phone apps on the car screen</string>
     <string name="standalone_toggle_subtitle">Pick the apps below, and for each what it may do while driving.</string>
-    <string name="standalone_keep_awake_title">Screen sleep</string>
-    <string name="standalone_keep_awake_subtitle">Whether the phone\'s own screen stays on while an app is open on the car screen.</string>
     <string name="standalone_wake_title">Phone screen while an app is open</string>
     <string name="standalone_wake_virtual">Car screen only</string>
     <string name="standalone_wake_physical">Also the phone</string>

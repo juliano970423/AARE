@@ -23,9 +23,6 @@ interface ILaunchHost {
      */
     void detach() = 9;
 
-    /** Inject a touch (MotionEvent) at car-screen coordinates into the launched app's display. */
-    void touch(long downTime, long eventTime, int action, float x, float y, int pointerId) = 3;
-
     /**
      * Inject a multi-pointer touch: [pointerIds], [xs] and [ys] list the pointers in the event (so a
      * map can be pinched), and [action] is the MotionEvent action (with the pointer index bits for

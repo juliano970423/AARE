@@ -199,14 +199,12 @@ internal fun LaunchedAppSurface(
     val latestOnStarted by rememberUpdatedState(onStarted)
     val latestDpi by rememberUpdatedState(dpi)
     val latestResumeInstead by rememberUpdatedState(resumeInstead)
-    val surfaceRef = remember(launcher) { AtomicReference<Surface?>(null) }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             TextureView(ctx).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         val surface = Surface(st)
-                        surfaceRef.set(surface)
                         if (latestResumeInstead()) {
                             launcher.resize(surface, w, h, latestDpi)
                             return
@@ -223,7 +221,6 @@ internal fun LaunchedAppSurface(
                     }
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
                         val surface = Surface(st)
-                        surfaceRef.set(surface)
                         launcher.resize(surface, w, h, latestDpi)
                     }
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true

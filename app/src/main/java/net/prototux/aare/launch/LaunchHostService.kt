@@ -66,7 +66,7 @@ class LaunchHostService : ILaunchHost.Stub {
         display = vd
         displayId = vd.display.displayId
         keyboard(displayId, keyboardInCar)
-        keepDisplayAwake(ctx, displayId, effectiveWake(keepDisplayAwake))
+        keepDisplayAwake(ctx, displayId, displayWakeMode)
         if (!launch(ctx, packageName, displayId)) {
             Log.w(TAG, "created display ${displayId} but could not launch $packageName on it")
         }
@@ -102,16 +102,6 @@ class LaunchHostService : ILaunchHost.Stub {
 
     override fun wakeMode(mode: Int) {
         displayWakeMode = mode
-    }
-
-    override fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) {
-        // A finger, as the phone's own screen reports one: Compose apps ignore a tap of unknown tool type.
-        val props = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
-        val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f }
-        val ev = MotionEvent.obtain(downTime, eventTime, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, SOURCE_TOUCHSCREEN, 0)
-        setDisplayId(ev, displayId)
-        inject(ev)
-        ev.recycle()
     }
 
     override fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) {
@@ -445,8 +435,6 @@ class LaunchHostService : ILaunchHost.Stub {
             if (m.parameterTypes.size == 3) m.invoke(atm, taskId, 1, true) else m.invoke(atm, taskId, 1)
         }.onFailure { Log.w(TAG, "task $taskId kept its windowing mode: ${(it.cause ?: it).message}") }
     }
-        return true
-    }
 
     /**
      * Open [pkg]'s voice UI onto [onDisplay] (what the voice button asks of an assistant, as
@@ -564,10 +552,6 @@ class LaunchHostService : ILaunchHost.Stub {
             )
         }
     }
-
-    /** The mode [keepDisplayAwake] (the old boolean) asks for, given the chosen [displayWakeMode]. */
-    private fun effectiveWake(keepDisplayAwake: Boolean): Int =
-        if (keepDisplayAwake && displayWakeMode == WAKE_PHONE) WAKE_PHYSICAL else displayWakeMode
 
     private companion object {
         const val TAG = "AareLaunchHost"

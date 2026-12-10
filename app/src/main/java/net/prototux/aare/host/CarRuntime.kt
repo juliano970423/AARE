@@ -813,6 +813,13 @@ class CarRuntime(
     val standaloneViews = mutableStateMapOf<String, String>()
 
     /**
+     * Re-pull requests for launched phone apps, by package: tapping an already-open app asks its
+     * screen to run the privileged start again (a live task moves back, otherwise it restarts),
+     * so a blank screen recovers without reconnecting. Main thread.
+     */
+    val relaunchSignals = mutableStateMapOf<String, Int>()
+
+    /**
      * The one virtual display of each launched navigation app, by package: its dashboard card and
      * its full-screen view share it (see [SharedAppSurface] and [StandaloneAppScreen]), so moving
      * between them doesn't restart the app and its route. Main thread.
@@ -1011,9 +1018,15 @@ class CarRuntime(
                 settings.lastNavApp = app.packageName
                 connection(app.id)?.connect()
             }
-            CarAppKind.STANDALONE -> if (app.isNavigation) {
-                ui.activeNavAppId = app.id
-                settings.lastNavApp = app.packageName
+            CarAppKind.STANDALONE -> {
+                if (app.isNavigation) {
+                    ui.activeNavAppId = app.id
+                    settings.lastNavApp = app.packageName
+                }
+                // Tapping an already-open app pulls it back (its task moved away, or its screen
+                // went blank): its screen re-runs the privileged start on this signal. A first
+                // open is unaffected: with nothing started, the screen just starts normally.
+                relaunchSignals[app.packageName] = (relaunchSignals[app.packageName] ?: 0) + 1
             }
             else -> connection(app.id)?.connect()
         }

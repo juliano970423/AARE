@@ -1,6 +1,7 @@
 package net.prototux.aare.launch
 
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -39,11 +40,36 @@ class AppDisplay(private val context: Context, val packageName: String) {
      */
     @Synchronized
     fun attach(surface: Surface, width: Int, height: Int, dpi: Int, wakeMode: Int): Boolean {
-        if (displayId >= 0) {
+        if (displayAlive()) {
             current = surface
             launcher.resize(surface, width, height, dpi)
             return true
         }
+        return startNew(surface, width, height, dpi, wakeMode)
+    }
+
+    /**
+     * Pull the app back onto a display: re-runs the privileged start (a live task moves back,
+     * otherwise the app starts fresh). For tapping an already-open app whose screen went blank:
+     * re-entry without reconnecting. Blocking; call off the main thread.
+     */
+    @Synchronized
+    fun relaunch(surface: Surface, width: Int, height: Int, dpi: Int, wakeMode: Int): Boolean =
+        startNew(surface, width, height, dpi, wakeMode)
+
+    /**
+     * Whether the virtual display still exists (the system drops it with the connection, while
+     * this object outlives it: attaching to the id afterwards would draw nowhere). Unknown means
+     * alive, the old behavior.
+     */
+    private fun displayAlive(): Boolean {
+        if (displayId < 0) return false
+        return runCatching {
+            context.getSystemService(DisplayManager::class.java)?.getDisplay(displayId) != null
+        }.getOrDefault(true)
+    }
+
+    private fun startNew(surface: Surface, width: Int, height: Int, dpi: Int, wakeMode: Int): Boolean {
         if (!launcher.connected && !launcher.connect()) return false
         // After connect: the host exists, so the mode actually lands (before start, which reads it).
         launcher.wakeMode(wakeMode)

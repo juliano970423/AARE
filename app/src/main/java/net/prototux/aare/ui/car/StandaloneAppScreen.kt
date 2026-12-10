@@ -150,7 +150,8 @@ internal fun StandaloneAppScreen(
                     // Back from a drive: the app kept running on its display, so it gets the new
                     // surface rather than a restart (start() relaunches it, which would end a video, or
                     // the audio an "audio only" app kept playing through the drive).
-                    resumeInstead = { startedLocally && (resumeAfterDrive || audioOnly) })
+                    resumeInstead = { startedLocally && (resumeAfterDrive || audioOnly) },
+                    relaunchRequests = runtime.relaunchSignals[packageName] ?: 0)
             }
             // A quiet reminder that this isn't an Android Auto app.
             Text(
@@ -189,6 +190,12 @@ internal fun LaunchedAppSurface(
     onStarted: (Boolean) -> Unit,
     /** True to hand a new surface to the app already running on its display instead of starting it again. */
     resumeInstead: () -> Boolean = { false },
+    /**
+     * Re-pull requests (see CarRuntime.relaunchSignals): re-runs [start] on the current surface
+     * when positive. A first open skips this: with nothing started, the surface callback below
+     * starts normally.
+     */
+    relaunchRequests: Int = 0,
 ) {
     val shown = remember(launcher) { AtomicBoolean(true) }
     DisposableEffect(shown) {
@@ -199,12 +206,34 @@ internal fun LaunchedAppSurface(
     val latestOnStarted by rememberUpdatedState(onStarted)
     val latestDpi by rememberUpdatedState(dpi)
     val latestResumeInstead by rememberUpdatedState(resumeInstead)
+    var startedState by remember(launcher) { mutableStateOf(false) }
+    val lastSurface = remember(launcher) { AtomicReference<Surface?>(null) }
+    val lastSize = remember(launcher) { IntArray(2) }
+    // A re-tap while started (its task moved away, or its screen went blank): pull it back by
+    // re-running the privileged start on the current surface.
+    LaunchedEffect(relaunchRequests) {
+        if (relaunchRequests == 0 || !startedState) return@LaunchedEffect
+        val surface = lastSurface.get() ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            if (!shown.get()) return@withContext
+            val id = latestStart(surface, lastSize[0], lastSize[1])
+            Handler(Looper.getMainLooper()).post {
+                if (shown.get()) {
+                    startedState = id >= 0
+                    latestOnStarted(id >= 0)
+                }
+            }
+        }
+    }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             TextureView(ctx).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         val surface = Surface(st)
+                        lastSurface.set(surface)
+                        lastSize[0] = w
+                        lastSize[1] = h
                         if (latestResumeInstead()) {
                             launcher.resize(surface, w, h, latestDpi)
                             return
@@ -216,11 +245,14 @@ internal fun LaunchedAppSurface(
                                 launcher.release()
                                 return@Thread
                             }
-                            Handler(Looper.getMainLooper()).post { if (shown.get()) latestOnStarted(id >= 0) }
+                            Handler(Looper.getMainLooper()).post { if (shown.get()) { startedState = id >= 0; latestOnStarted(id >= 0) } }
                         }.apply { isDaemon = true }.start()
                     }
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
                         val surface = Surface(st)
+                        lastSurface.set(surface)
+                        lastSize[0] = w
+                        lastSize[1] = h
                         launcher.resize(surface, w, h, latestDpi)
                     }
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
@@ -258,6 +290,18 @@ internal fun SharedAppSurface(display: AppDisplay, runtime: CarRuntime, modifier
     val latestDpi by rememberUpdatedState(runtime.densityDpi)
     val latestWakeMode by rememberUpdatedState(runtime.settings.standaloneWakeMode)
     val surfaceRef = remember(display) { AtomicReference<Surface?>(null) }
+    val lastSize = remember(display) { IntArray(2) }
+    val relaunchRequests = runtime.relaunchSignals[display.packageName] ?: 0
+    // A re-tap while started (its task moved away, or its screen went blank): pull it back by
+    // re-running the privileged start on the current surface. A first open skips this: with
+    // nothing started, the surface callback below starts normally.
+    LaunchedEffect(relaunchRequests) {
+        if (relaunchRequests == 0 || !display.started) return@LaunchedEffect
+        val surface = surfaceRef.get() ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            if (shown.get()) display.relaunch(surface, lastSize[0], lastSize[1], latestDpi, latestWakeMode)
+        }
+    }
     Box(modifier) {
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { ctx ->
@@ -266,6 +310,8 @@ internal fun SharedAppSurface(display: AppDisplay, runtime: CarRuntime, modifier
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                             val surface = Surface(st)
                             surfaceRef.set(surface)
+                            lastSize[0] = w
+                            lastSize[1] = h
                             Thread {
                                 if (shown.get()) display.attach(surface, w, h, latestDpi, latestWakeMode)
                             }.apply { isDaemon = true }.start()
@@ -273,6 +319,8 @@ internal fun SharedAppSurface(display: AppDisplay, runtime: CarRuntime, modifier
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
                             val surface = Surface(st)
                             surfaceRef.set(surface)
+                            lastSize[0] = w
+                            lastSize[1] = h
                             Thread {
                                 if (shown.get()) display.attach(surface, w, h, latestDpi, latestWakeMode)
                             }.apply { isDaemon = true }.start()

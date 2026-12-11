@@ -21,7 +21,7 @@ import net.prototux.aare.launch.LaunchEvent.StartReported
 import net.prototux.aare.launch.LaunchEvent.StartResult
 import net.prototux.aare.launch.LaunchEvent.SurfaceAvailable
 import net.prototux.aare.launch.LaunchEvent.SurfaceDestroyed
-import net.prototux.aare.launch.LaunchEvent.SurfaceGone()
+import net.prototux.aare.launch.LaunchEvent.SurfaceGone
 import net.prototux.aare.launch.LaunchEvent.SurfaceResized
 import net.prototux.aare.launch.LaunchEvent.SurfaceShown
 import net.prototux.aare.launch.LaunchEvent.ViewResult

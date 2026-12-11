@@ -89,7 +89,7 @@ class LaunchHostService : ILaunchHost.Stub {
         val vd = createDisplay(ctx, surface, width, height, dpi) ?: return LaunchCode.NO_DISPLAY
         shown(vd, width, height)
         keyboard(displayId, keyboardInCar)
-        keepDisplayAwake(ctx, displayId, if (displayWakeMode >= 0) displayWakeMode else if (keepDisplayAwake) WAKE_PHYSICAL else WAKE_PHONE)
+        holdDisplayAwake(ctx, displayId, if (displayWakeMode >= 0) displayWakeMode else if (keepDisplayAwake) WAKE_PHYSICAL else WAKE_PHONE)
         if (!launch(ctx, packageName, displayId)) {
             // No empty display, which the car would show as a black screen: the caller says why instead.
             Log.w(TAG, "created display ${displayId} but could not launch $packageName on it")
@@ -262,7 +262,7 @@ class LaunchHostService : ILaunchHost.Stub {
     // hidden API checks when it starts (exemptHiddenApis); lint only sees the app's target SDK.
     @SuppressLint("BlockedPrivateApi")
     @Suppress("DEPRECATION")
-    private fun keepDisplayAwake(ctx: Context, id: Int, mode: Int) {
+    private fun holdDisplayAwake(ctx: Context, id: Int, mode: Int) {
         if (mode == WAKE_PHONE) return
         runCatching {
             val pm = ctx.getSystemService(PowerManager::class.java)

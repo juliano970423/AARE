@@ -1096,14 +1096,6 @@ class CarRuntime(
                 if (app.isNavigation) {
                     ui.activeNavAppId = app.id
                     settings.lastNavApp = app.packageName
-                    // Tapping an already-open app pulls it back (its task moved away, or its screen
-                    // went blank): its shared display starts it again on the picture it has. A first
-                    // open is unaffected: with nothing started, the surface starts normally.
-                    navLaunch(app.packageName).reentry(start = { helper, picture ->
-                        helper.keyboardInCar(!ui.drivingRestricted)
-                        helper.wakeMode(settings.standaloneWakeMode)
-                        helper.start(picture.surface, picture.width, picture.height, densityDpi, app.packageName, keepDisplayAwake = false)
-                    })
                 }
             }
             else -> connection(app.id)?.connect()
@@ -1114,6 +1106,17 @@ class CarRuntime(
         override fun openApp(app: CarAppEntry) {
             // No screen of its own and not a recent app: the projection stays as it is until the car takes focus.
             if (app.kind == CarAppKind.EXIT) { exitToCar?.invoke(); return }
+            // Tapping the app that is already full screen pulls it back (its task moved away, or its
+            // screen went blank): re-running the start moves a live task back, or starts it again.
+            // Any other open — its dashboard card, the rail — only shows it, so a healthy route is
+            // not restarted: its card and its full screen share one display (a resize).
+            if (app.kind == CarAppKind.STANDALONE && app.isNavigation && (ui.screen as? CarScreen.App)?.appId == app.id) {
+                navLaunch(app.packageName).reentry(start = { helper, picture ->
+                    helper.keyboardInCar(!ui.drivingRestricted)
+                    helper.wakeMode(settings.standaloneWakeMode)
+                    helper.start(picture.surface, picture.width, picture.height, densityDpi, app.packageName, keepDisplayAwake = false)
+                })
+            }
             start(app)
             showApp(app.id)
             ui.recentAppIds.remove(app.id)

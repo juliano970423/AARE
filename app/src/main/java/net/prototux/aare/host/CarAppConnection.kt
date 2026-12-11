@@ -57,6 +57,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import net.prototux.aare.DiagLog
 import net.prototux.aare.R
 import net.prototux.aare.car.CarData
 import net.prototux.aare.host.templates.AppThemeColors
@@ -154,11 +155,20 @@ class CarAppConnection(
     @Volatile private var mic: MicPipe? = null
     /** Counts [connect] attempts, so a timeout only ends the attempt it was started for. */
     private var connectSeq = 0
+    /** Set by [release]: this connection never binds again. */
+    private var released = false
+    /** Open from [connect] to [cleanup]: answers and deaths of an ended session are dropped. */
+    private val replies = ReplyGate()
+    /** The bound app's binder and its death recipient, to unlink in [cleanup]. */
+    private var deathLink: Pair<IBinder, IBinder.DeathRecipient>? = null
 
     // ------------------------------------------------------------------ public API (main thread)
 
     /** Binds the app. [intent] is delivered to its Session.onCreateScreen (e.g. a navigation request). */
     fun connect(intent: Intent? = null) {
+        // Released (the car left, or the app was removed): nothing tracks this connection any more, so
+        // a bind now would never be undone and keep the app running. A screen still holding it can ask.
+        if (released) { DiagLog.add("car apps: ${info.packageName} asked for after it was released; not started"); return }
         if (status == Status.CONNECTING || status == Status.READY) {
             intent?.let { newIntent(it) }
             return
@@ -167,11 +177,12 @@ class CarAppConnection(
         status = Status.CONNECTING
         error = null
         cleanedUp = false
+        replies.open()
         // An app that only accepts Google's host can bind and then never answer, rather than refuse:
         // without a limit it showed "Starting" forever, and the driver couldn't tell why.
         val seq = ++connectSeq
         main.postDelayed({
-            if (connectSeq == seq && status == Status.CONNECTING) fail(context.getString(R.string.carapp_error_no_answer, info.label))
+            if (connectSeq == seq && status == Status.CONNECTING) fail(context.getString(R.string.carapp_error_no_answer, info.label), "no answer in ${CONNECT_TIMEOUT_MS / 1000} s")
         }, CONNECT_TIMEOUT_MS)
         val bindIntent = Intent(CarAppInfo.SERVICE_ACTION).setComponent(info.service)
         // A second session of the same app, for the cluster display: the library tells them apart by SessionInfo.
@@ -185,7 +196,7 @@ class CarAppConnection(
                 Context.BIND_AUTO_CREATE or Context.BIND_INCLUDE_CAPABILITIES or Context.BIND_IMPORTANT or allowActivityStarts)
         }.getOrElse { log("bind failed", it); false }
         bound = ok
-        if (!ok) fail(context.getString(R.string.carapp_error_start, info.label))
+        if (!ok) fail(context.getString(R.string.carapp_error_start, info.label), "its service couldn't be bound")
     }
 
     /** On screen (map on the dashboard counts) or not: drives the app's Screen lifecycle. */
@@ -239,6 +250,7 @@ class CarAppConnection(
     }
 
     fun release() {
+        released = true
         visible = false
         if (status == Status.READY) applyVisibility()
         surfaceOwner?.let { surfaceDestroyed(it) }
@@ -259,26 +271,37 @@ class CarAppConnection(
 
     // ------------------------------------------------------------------ surface (main thread)
 
+    /** onSurfaceDestroyed went out for the current surface when the app was hidden (main thread). */
+    private var surfaceGoneSent = false
+
     fun surfaceAvailable(owner: Any, s: Surface, width: Int, height: Int, dpi: Int) {
-        surfaceOwner?.takeIf { it !== owner }?.let { surfaceDestroyed(it) }
-        // The same surface at a new size (the map area resized: a card opened, the dashboard's map
-        // card going full screen). Apps that render through a VirtualDisplay of their own size it
-        // once, when the surface comes, and never follow a second onSurfaceAvailable: their map
-        // froze. Telling them the old surface is gone first makes them build it afresh.
         val previous = surface
-        if (surfaceOwner === owner && previous != null &&
-            (previous.width != width || previous.height != height || previous.dpi != dpi)) {
-            surfaceCallback?.let { cb -> call("onSurfaceDestroyed") { cb.onSurfaceDestroyed(Bundleable.create(previous), it) } }
+        val holder = when {
+            surfaceOwner == null -> SurfaceHolder.NONE
+            surfaceOwner === owner -> SurfaceHolder.SAME_OWNER
+            else -> SurfaceHolder.OTHER_OWNER
         }
-        surfaceOwner = owner
-        surface = SurfaceContainer(s, width, height, dpi)
-        sendSurface()
-        // Once the size settles (a divider dragged sends many): a split pane resized live would restart it at every step.
-        if (TemplateQuirks.mapSizedOnce(info.packageName)) {
-            main.removeCallbacks(restartForSize)
-            main.postDelayed(restartForSize, RESIZE_SETTLE_MS)
+        // The catalog's version, not a fresh read: this runs at every surface, and a stale one only restarts an updated app until the next scan.
+        val sizedOnce = TemplateQuirks.mapSizedOnce(info.packageName, info.versionCode)
+        for (step in surfaceCalls(holder, previous?.size(), SurfaceSize(width, height, dpi), surfaceGoneSent, sizedOnce)) when (step) {
+            SurfaceCall.RELEASE_OTHER_OWNER -> surfaceOwner?.let { surfaceDestroyed(it) }
+            // The same surface at a new size (the map area resized: a card opened, the dashboard's map
+            // card going full screen): gone first, so an app that sizes its renderer once per surface builds it afresh.
+            // (The rule only gives this step with a previous surface.)
+            SurfaceCall.DESTROY_OLD -> if (previous != null) surfaceCallback?.let { cb -> call("onSurfaceDestroyed") { cb.onSurfaceDestroyed(Bundleable.create(previous), it) } }
+            SurfaceCall.KEEP_NEW -> { surfaceOwner = owner; surface = SurfaceContainer(s, width, height, dpi) }
+            SurfaceCall.SEND_NEW -> sendSurface()
+            // Hidden and told its surface is gone: the new one is sent when it's shown (applyVisibility).
+            SurfaceCall.HOLD_UNTIL_SHOWN -> surfaceGoneSent = true
+            // Once the size settles (a divider dragged sends many): a split pane resized live would restart it at every step.
+            SurfaceCall.RESIZE_CHECK -> {
+                main.removeCallbacks(restartForSize)
+                main.postDelayed(restartForSize, RESIZE_SETTLE_MS)
+            }
         }
     }
+
+    private fun SurfaceContainer.size() = SurfaceSize(width, height, dpi)
 
     /**
      * An app that sizes its map once per session ([TemplateQuirks.mapSizedOnce]) got a surface of
@@ -287,8 +310,9 @@ class CarAppConnection(
     private fun restartIfResized() {
         val now = surface ?: return
         val first = sessionSurfaceSize ?: return
-        if (status != Status.READY || !mapNeedsNewSession(first, SurfaceSize(now.width, now.height, now.dpi))) return
+        if (!resizeRestart(status, first, now.size())) return
         Log.i(TAG, "${info.packageName}: map surface now ${now.width}x${now.height}, was ${first.width}x${first.height}: restarting its session")
+        DiagLog.add("car apps: ${info.packageName} restarted for a quirk (${TemplateQuirks.MAP_SIZED_ONCE_NAME})")
         if (navigating) { navigating = false; trip = null; env.navigationEnded(this) }
         surfaceCallback?.let { cb -> call("onSurfaceDestroyed") { cb.onSurfaceDestroyed(Bundleable.create(now), it) } }
         cleanup()
@@ -303,8 +327,11 @@ class CarAppConnection(
         val container = surface
         surfaceOwner = null
         surface = null
+        val alreadyGone = surfaceGoneSent
+        surfaceGoneSent = false
         val cb = surfaceCallback ?: return
-        if (container == null) return
+        // The app was told when it was hidden: not a second time for the same surface.
+        if (container == null || alreadyGone) return
         // The surface goes once this returns: wait for the app to have let go of it. An app still
         // drawing on it then (Blitzer.de, its render thread) aborts with "no surface".
         val answered = java.util.concurrent.CountDownLatch(1)
@@ -335,7 +362,8 @@ class CarAppConnection(
         val cb = surfaceCallback ?: return
         val container = surface ?: return
         call("onSurfaceAvailable") { cb.onSurfaceAvailable(Bundleable.create(container), it) }
-        if (sessionSurfaceSize == null) sessionSurfaceSize = SurfaceSize(container.width, container.height, container.dpi)
+        surfaceGoneSent = false
+        if (sessionSurfaceSize == null) sessionSurfaceSize = container.size()
         visibleArea?.let { r -> call("onVisibleAreaChanged") { cb.onVisibleAreaChanged(r, it) } }
         stableArea?.let { r -> call("onStableAreaChanged") { cb.onStableAreaChanged(r, it) } }
     }
@@ -344,7 +372,7 @@ class CarAppConnection(
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            runCatching { binder.linkToDeath({ main.post { onAppDied() } }, 0) }
+            linkDeath(binder)
             val app = ICarApp.Stub.asInterface(binder)
             carApp = app
             handshake(app)
@@ -352,7 +380,21 @@ class CarAppConnection(
 
         override fun onServiceDisconnected(name: ComponentName) = onAppDied()
         override fun onBindingDied(name: ComponentName) = onAppDied()
-        override fun onNullBinding(name: ComponentName) = fail(context.getString(R.string.carapp_error_refused, info.label))
+        override fun onNullBinding(name: ComponentName) = fail(context.getString(R.string.carapp_error_refused, info.label), "it refused the binding")
+    }
+
+    /** Reports the death of [binder] to the session that is running now, and to no later one. */
+    private fun linkDeath(binder: IBinder) {
+        unlinkDeath()
+        val session = replies.current
+        val recipient = IBinder.DeathRecipient { main.post { if (replies.isCurrent(session)) onAppDied() } }
+        if (runCatching { binder.linkToDeath(recipient, 0) }.isSuccess) deathLink = binder to recipient
+    }
+
+    private fun unlinkDeath() {
+        // Throws when the binder is dead already.
+        deathLink?.let { (binder, recipient) -> runCatching { binder.unlinkToDeath(recipient, 0) } }
+        deathLink = null
     }
 
     private fun handshake(app: ICarApp) {
@@ -363,7 +405,7 @@ class CarAppConnection(
             val appMin = appInfo?.minCarAppApiLevel ?: CarAppApiLevels.LEVEL_1
             libraryVersion = appInfo?.libraryDisplayVersion ?: ""
             if (appMin > hostMax) {
-                fail(context.getString(R.string.carapp_error_api_level, info.label, appMin, hostMax))
+                fail(context.getString(R.string.carapp_error_api_level, info.label, appMin, hostMax), "it needs car API level $appMin, the host has $hostMax")
                 return@call
             }
             apiLevel = minOf(appLatest, hostMax)
@@ -431,15 +473,25 @@ class CarAppConnection(
 
     private fun applyVisibility() {
         val app = carApp ?: return
-        if (visible && !started) {
-            started = true
-            call("onAppStart") { app.onAppStart(it) }
-            call("onAppResume") { app.onAppResume(it) }
-            surface?.let { sendSurface() }
-        } else if (!visible && started) {
-            started = false
-            call("onAppPause") { app.onAppPause(it) }
-            call("onAppStop") { app.onAppStop(it) }
+        val show = visible
+        val container = surface
+        val cb = surfaceCallback
+        val calls = visibilityCalls(show, started, container != null, cb != null, surfaceGoneSent, info.packageName in AppQuirks.SURFACE_GONE_WHEN_HIDDEN)
+        if (calls.isEmpty()) return
+        started = show
+        for (step in calls) when (step) {
+            VisibilityCall.START -> call("onAppStart") { app.onAppStart(it) }
+            VisibilityCall.RESUME -> call("onAppResume") { app.onAppResume(it) }
+            VisibilityCall.SEND_SURFACE -> sendSurface()
+            // Apps that tear down their renderer on stop ignore the same surface offered again and
+            // stay blank: tell them it's gone before they stop, so it comes back as a new
+            // onSurfaceAvailable when they start again. (The rule only gives this step with a surface and a callback.)
+            VisibilityCall.SURFACE_GONE -> if (container != null && cb != null) {
+                surfaceGoneSent = true
+                call("onSurfaceDestroyed") { cb.onSurfaceDestroyed(Bundleable.create(container), it) }
+            }
+            VisibilityCall.PAUSE -> call("onAppPause") { app.onAppPause(it) }
+            VisibilityCall.STOP -> call("onAppStop") { app.onAppStop(it) }
         }
     }
 
@@ -455,8 +507,10 @@ class CarAppConnection(
 
     private fun onAppDied() {
         // FAILED: this death was handled already (the death recipient and the disconnect both report one crash).
-        if (status == Status.IDLE || status == Status.FAILED) return
+        val diedIn = status
+        if (deathIgnored(diedIn)) return
         Log.w(TAG, "${info.packageName} died or unbound")
+        DiagLog.add("car apps: ${info.packageName} stopped (it died or was unbound)")
         // It won't send navigationEnded any more: don't leave its trip on the dashboard and cluster.
         if (navigating) { navigating = false; trip = null; env.navigationEnded(this) }
         cleanup()
@@ -469,15 +523,28 @@ class CarAppConnection(
         // starts afresh only after a while up: an app that crashes right after it starts (Blitzer.de with
         // the phone's location off) would otherwise come back forever.
         // Never up since the last crash: no time up at all.
-        retries = retriesAfterCrash(retries, if (readyAt == 0L) 0L else android.os.SystemClock.elapsedRealtime() - readyAt)
+        val next = afterDeath(diedIn, visible, retries, if (readyAt == 0L) 0L else android.os.SystemClock.elapsedRealtime() - readyAt)
         readyAt = 0L
-        if (visible && retries++ < 3) main.postDelayed({ if (visible && status == Status.FAILED) connect() }, 1_000L * retries)
-        // Given up: say so, so the driver knows the app is the trouble, not the car screen.
-        else if (visible) error = context.getString(R.string.carapp_error_stopped_repeatedly, info.label)
+        when (next) {
+            // Can't happen here: deathIgnored returned above, before the teardown.
+            AfterDeath.Ignored -> Unit
+            is AfterDeath.StayStopped -> retries = next.retries
+            is AfterDeath.Reconnect -> {
+                retries = next.retries
+                main.postDelayed({ if (visible && status == Status.FAILED) connect() }, next.delayMs)
+            }
+            // Given up: say so, so the driver knows the app is the trouble, not the car screen.
+            is AfterDeath.GiveUp -> {
+                retries = next.retries
+                error = context.getString(R.string.carapp_error_stopped_repeatedly, info.label)
+            }
+        }
     }
 
-    private fun fail(message: String) {
+    /** [message] is shown on the car screen; [reason] goes to the log, without the app's own text. */
+    private fun fail(message: String, reason: String) {
         Log.w(TAG, "${info.packageName}: $message")
+        DiagLog.add("car apps: ${info.packageName} didn't start: $reason")
         cleanup()
         unbind()
         status = Status.FAILED
@@ -485,6 +552,9 @@ class CarAppConnection(
     }
 
     private fun cleanup() {
+        // First: whatever answers from here on belongs to an ended session.
+        replies.close()
+        unlinkDeath()
         main.removeCallbacks(restartForSize)
         sessionSurfaceSize = null
         carApp = null
@@ -512,22 +582,24 @@ class CarAppConnection(
     /**
      * Calls a oneway app method with a done-callback. Results are unwrapped from their Bundleable
      * and delivered on the main thread; failures are logged and, during the handshake, end the
-     * connection with an explanation.
+     * connection with an explanation. An answer that comes after its session ended is dropped (a
+     * failure is still logged): by then it would be taken for the next session's. [answered] counts down for it all the same.
      */
     private fun call(name: String, onSuccess: ((Any?) -> Unit)? = null, answered: java.util.concurrent.CountDownLatch? = null, block: (IOnDoneCallback) -> Unit) {
+        val session = replies.current
         val cb = object : IOnDoneCallback.Stub() {
         override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
 
             override fun onSuccess(response: Bundleable?) {
                 answered?.countDown()
-                val value = runCatching { response?.get() }.getOrElse { e -> main.post { onFailure(name, e.toString()) }; return }
-                main.post { onSuccess?.invoke(value) }
+                val value = runCatching { response?.get() }.getOrElse { e -> main.post { onFailure(name, e.toString(), replies.isCurrent(session)) }; return }
+                main.post { if (replies.isCurrent(session)) onSuccess?.invoke(value) }
             }
 
             override fun onFailure(response: Bundleable) {
                 answered?.countDown()
                 val msg = runCatching { (response.get() as FailureResponse).stackTrace }.getOrDefault("unknown error")
-                main.post { onFailure(name, msg) }
+                main.post { onFailure(name, msg, replies.isCurrent(session)) }
             }
         }
         try {
@@ -538,14 +610,16 @@ class CarAppConnection(
         }
     }
 
-    private fun onFailure(call: String, message: String) {
+    /** [ofRunningSession] false: a late answer of an ended session, logged and nothing more. */
+    private fun onFailure(call: String, message: String, ofRunningSession: Boolean = true) {
         Log.w(TAG, "${info.packageName}.$call failed: ${message.lineSequence().firstOrNull()}")
+        if (!ofRunningSession) return
         if (status == Status.CONNECTING) {
-            fail(when {
-                "Unknown host" in message || "not allowed" in message || "SecurityException" in message ->
-                    context.getString(R.string.carapp_error_google_only, info.label)
-                else -> context.getString(R.string.carapp_error_cant_start, info.label, message.lineSequence().first().take(120))
-            })
+            fail(
+                if (refusesOtherHosts(message)) context.getString(R.string.carapp_error_google_only, info.label)
+                else context.getString(R.string.carapp_error_cant_start, info.label, message.lineSequence().first().take(120)),
+                startFailureReason(call, message),
+            )
         }
     }
 
@@ -685,10 +759,16 @@ class CarAppConnection(
         }
     }
 
-    /** Pushes fresh car GPS/compass values to subscribed apps (called by the runtime on sensor updates). */
-    fun carSensorsChanged() {
+    /**
+     * Pushes fresh car GPS and/or compass values to subscribed apps (called by the runtime on
+     * sensor updates). Only what changed: re-sending the last position on every compass update
+     * makes apps that compare providers (CoMaps) count a stale fix again.
+     */
+    fun carSensorsChanged(location: Boolean, compass: Boolean) {
         val subs = synchronized(hardwareSubscriptions) { hardwareSubscriptions.toMap() }
-        for ((type, cb) in subs) if (type == CarHardwareResults.COMPASS || type == CarHardwareResults.CAR_LOCATION) deliverHardware(type, cb)
+        for ((type, cb) in subs) {
+            if ((location && type == CarHardwareResults.CAR_LOCATION) || (compass && type == CarHardwareResults.COMPASS)) deliverHardware(type, cb)
+        }
     }
 
     private fun deliverHardware(type: Int, cb: ICarHardwareResult) {
@@ -696,7 +776,7 @@ class CarAppConnection(
         val result = if (type == CarHardwareResults.CAR_LOCATION && !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
             log("car location refused: ACCESS_FINE_LOCATION not granted")
             null
-        } else runCatching { CarHardwareResults.build(type, CarData.state.value, env.carLocation, env.carHeading) }
+        } else runCatching { CarHardwareResults.build(type, CarData.state.value, env.carLocation, env.carHeading, env.carLocationShared) }
             .onFailure { Log.w(TAG, "hardware result $type: $it") }.getOrNull()
         runCatching {
             if (result != null) cb.onCarHardwareResult(type, true, Bundleable.create(result), LoggingDone.asBinder())
@@ -824,12 +904,6 @@ class CarAppConnection(
     }
 }
 
-/** How long an app must have been up for a crash to start the reconnect count afresh. */
-internal const val STABLE_MS = 60_000L
-
-/** The reconnects already used before this crash: none once it ran [STABLE_MS] since it came up. */
-internal fun retriesAfterCrash(retries: Int, upMs: Long) = if (upMs >= STABLE_MS) 0 else retries
-
 /**
  * Whether [new] keeps [old]'s header title, for an app whose MapTemplate header title tells its
  * screens apart ([TemplateQuirks.mapHeaderStartsScreen]). Any other pair of templates does.
@@ -842,8 +916,22 @@ internal fun keepsMapHeader(old: Template?, new: Template?): Boolean =
 internal fun sameHeaderTitle(a: Header?, b: Header?): Boolean =
     if (a == null || b == null) a == null && b == null else a.title == b.title
 
-/** A map surface's size, as the app is told it. */
-internal data class SurfaceSize(val width: Int, val height: Int, val dpi: Int)
+/**
+ * Whether a failed start says the app only accepts Google's host: its host validator refused ours.
+ * [message] is what the app's failure carried (a stack trace or an exception's text).
+ */
+internal fun refusesOtherHosts(message: String): Boolean =
+    "Unknown host" in message || "not allowed" in message || "SecurityException" in message
 
-/** Whether an app that sizes its map once, from its session's first surface ([first]), needs a new session for [now]. */
-internal fun mapNeedsNewSession(first: SurfaceSize, now: SurfaceSize): Boolean = first != now
+/**
+ * A failed start's line for the log: the call that failed and the exception's class when the
+ * failure names one. Never the exception's own text, which is the app's and may hold anything.
+ */
+internal fun startFailureReason(call: String, message: String): String {
+    if (refusesOtherHosts(message)) return "$call refused, it only accepts Google's host"
+    val exception = message.lineSequence().firstOrNull().orEmpty().substringBefore(':').trim()
+    return if (EXCEPTION_CLASS.matches(exception)) "$call failed ($exception)" else "$call failed"
+}
+
+/** A qualified class name that ends like a throwable's: other dotted text (a host name, a person's) is the app's. */
+private val EXCEPTION_CLASS = Regex("""[A-Za-z_][\w$]*(\.[A-Za-z_][\w$]*)*\.([A-Z][\w$]*)?(Exception|Error|Throwable)""")

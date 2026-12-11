@@ -46,7 +46,9 @@ jobs:
           ZIPALIGN=$(ls "$SDK"/build-tools/*/zipalign | sort -V | tail -n1)
           UNSIGNED=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ZIPALIGN" -f 4 "$UNSIGNED" /tmp/aare-release-aligned.apk
-          "$APKSIGNER" sign --ks ~/.android/debug.keystore --ks-pass:android --out app/build/outputs/apk/release/app-release-test.apk /tmp/aare-release-aligned.apk
+          "$APKSIGNER" sign --ks ~/.android/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android \
+            --out app/build/outputs/apk/release/app-release-test.apk /tmp/aare-release-aligned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aare-release-apk

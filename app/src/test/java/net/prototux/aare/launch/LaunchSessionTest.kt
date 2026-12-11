@@ -76,6 +76,8 @@ class LaunchSessionTest {
         override fun detach() = note("detach")
         override fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) = note("touch $action@$eventTime")
         override fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) = note("touchPointers $action@$eventTime")
+        var taskPresent = true
+        override fun hasTask(pkg: String): Boolean { note("hasTask $taskPresent"); return taskPresent }
         override fun key(eventTime: Long, action: Int, keyCode: Int) = note("key $action")
         override fun view(uri: String, pkg: String): Boolean { note("view $uri"); return connected }
         override fun abandonConnect() {

@@ -7,15 +7,22 @@ import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,10 +32,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxWidth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import net.prototux.aare.R
 import net.prototux.aare.host.Assistants
 import net.prototux.aare.host.CarRuntime
@@ -147,6 +154,14 @@ internal fun StandaloneAppScreen(
         }
     }
 
+    // Starts the app again on the picture it has: a live task moves back onto the display,
+    // otherwise the app starts fresh. For the button over a blank screen.
+    val bringBackStart: (LaunchHelper, Picture) -> Int = { helper, picture ->
+        helper.keyboardInCar(!runtime.ui.drivingRestricted)
+        helper.wakeMode(runtime.settings.standaloneWakeMode)
+        helper.start(picture.surface, picture.width, picture.height, runtime.densityDpi, packageName, keepDisplayAwake = false)
+    }
+
     Box(modifier.background(Color.Black)) {
         if (!driving) {
             // On a car with a knob and no touch, a cursor stands in for the finger.
@@ -175,6 +190,9 @@ internal fun StandaloneAppScreen(
                 LaunchPhase.STARTING -> Placeholder(stringResource(R.string.standalone_starting), loading = true)
                 LaunchPhase.STARTED -> Unit
             }
+            // A shared display whose app left it (a tap on the phone, or its task died) shows a
+            // blank picture: offer to bring it back rather than leave the driver with black.
+            if (nav != null) BringBackOverlay(session, started, Modifier.fillMaxSize(), bringBackStart)
         } else {
             if (audioOnly) Placeholder(stringResource(R.string.standalone_audio_only_driving), loading = false, icon = Icons.Rounded.Headphones)
             else Placeholder(stringResource(R.string.standalone_paused_driving), loading = false, icon = Icons.Rounded.PauseCircle)
@@ -337,5 +355,49 @@ internal fun SharedAppSurface(nav: NavLaunch, runtime: CarRuntime, modifier: Mod
             LaunchPhase.DIED, LaunchPhase.FAILED, LaunchPhase.STARTED -> Unit
         }
         if (onOpen != null) Box(Modifier.fillMaxSize().carClickable(RectangleShape, onClick = onOpen))
+        // The card's picture blanks when the app leaves the shared display: offer to bring it back
+        // (on top of the card's open-full-screen tap).
+        BringBackOverlay(session, model.started, Modifier.fillMaxSize()) { helper, picture ->
+            helper.keyboardInCar(latestKeyboard)
+            helper.wakeMode(latestWakeMode)
+            helper.start(picture.surface, picture.width, picture.height, latestDpi, nav.packageName, keepDisplayAwake = false)
+        }
+    }
+}
+
+/**
+ * A "Bring it back" button over a launched navigation app's blank picture: its task left the car
+ * display (a tap on the phone moved it away, or it died there). [start] asks for it again, moving a
+ * live task back or starting it fresh. The helper is asked every couple of seconds whether the app
+ * still has a task on its display: a display with none draws nothing, which is what shows as blank.
+ */
+@Composable
+private fun BringBackOverlay(
+    session: LaunchSession,
+    started: Boolean,
+    modifier: Modifier = Modifier,
+    start: (LaunchHelper, Picture) -> Int,
+) {
+    var gone by remember { mutableStateOf(false) }
+    LaunchedEffect(started) {
+        if (!started) {
+            gone = false
+            return@LaunchedEffect
+        }
+        var misses = 0
+        while (isActive) {
+            delay(2_000)
+            val present = withContext(Dispatchers.IO) { session.hasTask() }
+            misses = if (present) 0 else misses + 1
+            // Two misses in a row: not a moment's gap while the display is being made.
+            gone = misses >= 2
+        }
+    }
+    if (!gone) return
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Button(onClick = {
+            gone = false
+            session.reentry(start = start)
+        }) { Text(stringResource(R.string.standalone_bring_back)) }
     }
 }

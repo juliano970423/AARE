@@ -71,6 +71,12 @@ interface ILaunchHost {
      */
     void wakeMode(int mode) = 10;
 
+    /**
+     * Whether [packageName] still has a task on the display [start] made: false once it left (a tap
+     * on the phone moved it, or its task died), which the app's screen shows as a blank picture.
+     */
+    boolean hasTask(String packageName) = 12;
+
     /** Turns the phone's location on or off, as the shell may. False if it can't. */
     boolean setLocationEnabled(boolean on) = 15;
 

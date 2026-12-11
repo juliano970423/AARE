@@ -103,6 +103,10 @@ class AppLauncher(private val context: Context, private val key: String, private
     /** Keyboard on the car screen (parked) or on the phone (driving): see [ILaunchHost.keyboardInCar]. */
     override fun keyboardInCar(inCar: Boolean) { runCatching { host?.keyboardInCar(inCar) } }
 
+    /** Whether [pkg] still has its task on the display this helper made. */
+    override fun hasTask(pkg: String): Boolean =
+        runCatching { host?.hasTask(pkg) == true }.onFailure { Log.w(TAG, "hasTask", it) }.getOrDefault(false)
+
     override fun resize(surface: Surface, width: Int, height: Int, dpi: Int) { runCatching { host?.resize(surface, width, height, dpi) } }
     override fun detach() { runCatching { host?.detach() } }
     override fun wakeMode(mode: Int) { runCatching { host?.wakeMode(mode) } }

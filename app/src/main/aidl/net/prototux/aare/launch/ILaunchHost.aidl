@@ -22,6 +22,9 @@ interface ILaunchHost {
     /** The car screen's surface changed size (new [surface]/size). */
     void resize(in Surface surface, int width, int height, int dpi) = 2;
 
+    /** Inject a touch (MotionEvent) at car-screen coordinates into the launched app's display. */
+    void touch(long downTime, long eventTime, int action, float x, float y, int pointerId) = 3;
+
     /**
      * Stop drawing into the car screen's surface, keeping the display and the app alive: for a
      * navigation app shown on the dashboard card and full screen in turn (one display, moving).

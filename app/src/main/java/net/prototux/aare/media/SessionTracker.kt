@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import net.prototux.aare.DiagLog
 import net.prototux.aare.R
 
 /**
@@ -263,7 +265,21 @@ internal class SessionSource(
     // ------------------------------------------------------------- transport
 
     override fun playPause() {
-        if (controller.playbackState?.state in PLAYING_STATES) controller.transportControls.pause()
+        val ps = controller.playbackState
+        // Stopped with nothing prepared: some apps ignore play() then but start on the car's media
+        // key, so try that first (see [playNeedsMediaKey]).
+        if (ps?.state == PlaybackState.STATE_STOPPED) {
+            val now = SystemClock.uptimeMillis()
+            val sent = runCatching {
+                controller.dispatchMediaButtonEvent(mediaPlayKey(KeyEvent.ACTION_DOWN, now))
+                controller.dispatchMediaButtonEvent(mediaPlayKey(KeyEvent.ACTION_UP, now))
+            }
+            if (sent.isSuccess) {
+                DiagLog.add("media: $packageName was stopped; sent the play key")
+                return
+            }
+        }
+        if (ps?.state in PLAYING_STATES) controller.transportControls.pause()
         else controller.transportControls.play()
     }
 

@@ -2,6 +2,10 @@ package net.prototux.aare.media
 
 import android.app.PendingIntent
 import android.net.Uri
+import android.os.SystemClock
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import androidx.media3.common.Player
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -22,6 +26,23 @@ internal interface PlaybackSource {
     fun seekTo(positionMs: Long)
     fun skipTo(entry: QueueEntry)
 }
+
+/**
+ * Whether a play/pause press on a player that has nothing prepared must go out as the car's media
+ * key rather than `Player.play()`: some apps ignore `onPlay()` while their session is stopped
+ * (NetEase Cloud Music, through a legacy `MediaBrowserService`), but start on the media button the
+ * car sends. [mediaKey] says whether a controller that can send that key exists.
+ */
+internal fun playNeedsMediaKey(playbackState: Int, mediaKey: Boolean): Boolean =
+    mediaKey && (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED)
+
+/**
+ * One half of the play key, built as the car's own media buttons send it (a system key from a
+ * virtual keyboard): apps that ignore a foreground app's [Player.play] while stopped still act on
+ * the car's key, and some of them only take events that say they came from the system.
+ */
+internal fun mediaPlayKey(action: Int, at: Long = SystemClock.uptimeMillis()): KeyEvent =
+    KeyEvent(at, at, action, KeyEvent.KEYCODE_MEDIA_PLAY, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM)
 
 /** Everything the now-playing view shows for one source. */
 internal data class SourceState(

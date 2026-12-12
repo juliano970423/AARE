@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -48,6 +49,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
+import net.prototux.aare.DiagLog
 import net.prototux.aare.R
 
 /**
@@ -376,7 +378,27 @@ internal class MediaConnection(
     // ------------------------------------------------------------- transport (PlaybackSource)
 
     override fun playPause() {
-        browser?.let { Util.handlePlayPauseButtonAction(it) } ?: connect()
+        val b = browser ?: return connect()
+        // Stopped with nothing prepared: some apps ignore play() then but start on the car's media
+        // key, so try that first (see [playNeedsMediaKey]).
+        if (playNeedsMediaKey(b.playbackState, mediaKey = legacyController() != null) && dispatchPlayKey()) return
+        Util.handlePlayPauseButtonAction(b)
+    }
+
+    /**
+     * Sends the play key to the app's own session, as the car's media buttons do. False when there
+     * is no framework controller (a media3 library service) or the call failed.
+     */
+    private fun dispatchPlayKey(): Boolean {
+        val c = legacyController() ?: return false
+        val now = SystemClock.uptimeMillis()
+        val sent = runCatching {
+            c.dispatchMediaButtonEvent(mediaPlayKey(KeyEvent.ACTION_DOWN, now))
+            c.dispatchMediaButtonEvent(mediaPlayKey(KeyEvent.ACTION_UP, now))
+        }
+        if (sent.isSuccess) DiagLog.add("media: ${app.packageName} was stopped; sent the play key")
+        else Log.w(TAG, "play key to ${app.packageName} failed", sent.exceptionOrNull())
+        return sent.isSuccess
     }
 
     override fun pause() {

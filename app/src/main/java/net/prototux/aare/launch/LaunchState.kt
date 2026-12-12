@@ -17,9 +17,21 @@ data class LaunchState(
     val failure: LaunchFailure? = null,
     /** Counts the surfaces put on screen: a connection belongs to the one it was made for. */
     val surface: Int = 0,
-    /** Whether surface number [surface] is still on screen. */
-    val shown: Boolean = false,
+    /**
+     * The surfaces on screen, by number. Usually one, but a screen transition makes the new one
+     * before the old one goes (a card's map and its full screen share one display): counting them
+     * rather than a "shown" flag keeps the old one's departure from hiding the new one.
+     */
+    val surfaces: Set<Int> = emptySet(),
+    /**
+     * A re-entry was asked with nothing on screen (the app's screen was closed): the next surface
+     * starts the app again rather than only handing it the picture.
+     */
+    val reentryPending: Boolean = false,
 ) {
+    /** Whether any surface is on screen. */
+    val shown: Boolean get() = surfaces.isNotEmpty()
+
     val phase: LaunchPhase
         get() = when {
             helperDied -> LaunchPhase.DIED
@@ -33,8 +45,9 @@ data class LaunchState(
             // The app kept running on its display through a drive: it gets the new surface rather
             // than a restart, which would end a video, or the sound of an "audio only" app. (Today
             // the screen's caller has "audio only" off again by the time the surface is back, so
-            // such an app is restarted all the same: see the test.)
-            if (started && (event.resumeAfterDrive || event.audioOnly)) effects(LaunchEffect.Resize)
+            // such an app is restarted all the same: see the test.) A re-entry asked for is the
+            // exception: the app is to be started again on the picture.
+            if (started && !reentryPending && (event.resumeAfterDrive || event.audioOnly)) effects(LaunchEffect.Resize)
             else retried(event.surface)
         LaunchEvent.SurfaceResized -> effects(LaunchEffect.Resize)
         LaunchEvent.SurfaceDestroyed -> effects()
@@ -52,11 +65,21 @@ data class LaunchState(
         is LaunchEvent.StartReported -> reported(event)
         LaunchEvent.HelperDied -> copy(started = false, helperDied = true) to emptyList()
         // The last surface's failure goes with it: this one says "Starting" from its first frame.
-        LaunchEvent.SurfaceShown -> copy(surface = surface + 1, shown = true, failure = null) to emptyList()
-        // A drive takes the surface away and leaves the app on its display: no release.
-        LaunchEvent.SurfaceGone -> copy(shown = false) to emptyList()
+        LaunchEvent.SurfaceShown -> copy(surface = surface + 1, surfaces = surfaces + (surface + 1), failure = null) to emptyList()
+        // A drive takes the surface away and leaves the app on its display: no release. The display
+        // stops drawing once the last surface is gone (a destroyed picture mustn't be drawn into).
+        is LaunchEvent.SurfaceGone -> {
+            val left = surfaces - (event.surface.takeIf { it >= 0 } ?: surface)
+            copy(surfaces = left) to (if (left.isEmpty()) listOf(LaunchEffect.Detach) else emptyList())
+        }
+        is LaunchEvent.Reentry -> when {
+            !started -> effects()
+            event.picture && shown -> copy(reentryPending = false) to listOf(LaunchEffect.SpawnWorker(surface))
+            // With nothing on screen the next surface starts it: see SurfaceAvailable.
+            else -> copy(reentryPending = true) to emptyList()
+        }
+        LaunchEvent.Disposed -> copy(surfaces = emptySet(), reentryPending = false) to listOf(LaunchEffect.Release)
         is LaunchEvent.DrivingRestricted -> if (started) effects(LaunchEffect.KeyboardInCar(!event.on)) else effects()
-        LaunchEvent.Disposed -> copy(shown = false) to listOf(LaunchEffect.Release)
         is LaunchEvent.PendingDestination ->
             if (started && event.uri != null) effects(LaunchEffect.View(event.uri)) else effects()
         // Told even when the screen has gone meanwhile: the place is lost all the same.
@@ -65,7 +88,7 @@ data class LaunchState(
 
     /** A new try on [surface]: "Starting" again rather than the last one's failure, when the same surface gets its picture again. */
     private fun retried(surface: Int): Pair<LaunchState, List<LaunchEffect>> =
-        (if (shows(surface)) copy(failure = null) else this) to listOf(LaunchEffect.SpawnWorker(surface))
+        (if (shows(surface)) copy(failure = null, reentryPending = false) else this) to listOf(LaunchEffect.SpawnWorker(surface))
 
     private fun reported(event: LaunchEvent.StartReported): Pair<LaunchState, List<LaunchEffect>> {
         if (!shows(event.surface)) return effects()
@@ -76,7 +99,7 @@ data class LaunchState(
         }
     }
 
-    private fun shows(surface: Int) = shown && surface == this.surface
+    private fun shows(surface: Int) = surface in surfaces
 
     private fun effects(vararg effects: LaunchEffect) = this to effects.toList()
 }
@@ -98,8 +121,14 @@ sealed interface LaunchEvent {
     data object HelperDied : LaunchEvent
     /** A surface comes (back) to the screen: it is the next number. */
     data object SurfaceShown : LaunchEvent
-    /** The surface leaves the screen: for a drive, or with the screen, and then [Disposed] follows. */
-    data object SurfaceGone : LaunchEvent
+    /** Surface [surface] leaves the screen (the current one when negative): for a drive, or with the screen, and then [Disposed] follows. */
+    data class SurfaceGone(val surface: Int = -1) : LaunchEvent
+    /**
+     * The app is to be started again on the picture it has (tapping it again after its task moved
+     * away, or its screen went blank): a live task moves back, otherwise it starts fresh.
+     * [picture] says whether there is one to start into now.
+     */
+    data class Reentry(val picture: Boolean) : LaunchEvent
     /** The driving restriction, which can be on with the app shown (a navigation app); sent again once started. */
     data class DrivingRestricted(val on: Boolean) : LaunchEvent
     data object Disposed : LaunchEvent
@@ -119,6 +148,8 @@ sealed interface LaunchEffect {
     data class Start(val surface: Int) : LaunchEffect
     /** Hand the surface to the display the app is on. */
     data object Resize : LaunchEffect
+    /** Stop drawing into the surface: the display and the app stay (a shared display leaving its screen). */
+    data object Detach : LaunchEffect
     /** Open the place in the app, and send [LaunchEvent.ViewResult]. */
     data class View(val uri: String) : LaunchEffect
     /** Tell the driver the place was not opened. */

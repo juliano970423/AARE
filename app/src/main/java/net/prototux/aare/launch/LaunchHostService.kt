@@ -52,6 +52,8 @@ class LaunchHostService : ILaunchHost.Stub {
     /** Input with no display to take it was logged, once until the next display. */
     @Volatile private var droppedLogged = false
     @Volatile private var keyboardInCar = false
+    /** Settings.standaloneWakeMode, set by [wakeMode]; -1 until then, when [start]'s boolean decides. */
+    @Volatile private var displayWakeMode = -1
     @Volatile private var displayWakeLock: PowerManager.WakeLock? = null
     private var screenOffReceiver: BroadcastReceiver? = null
     private var receiverContext: Context? = null
@@ -87,7 +89,7 @@ class LaunchHostService : ILaunchHost.Stub {
         val vd = createDisplay(ctx, surface, width, height, dpi) ?: return LaunchCode.NO_DISPLAY
         shown(vd, width, height)
         keyboard(displayId, keyboardInCar)
-        if (keepDisplayAwake) enableKeepAwakeFallback(ctx, displayId)
+        holdDisplayAwake(ctx, displayId, if (displayWakeMode >= 0) displayWakeMode else if (keepDisplayAwake) WAKE_PHYSICAL else WAKE_PHONE)
         if (!launch(ctx, packageName, displayId)) {
             // No empty display, which the car would show as a black screen: the caller says why instead.
             Log.w(TAG, "created display ${displayId} but could not launch $packageName on it")
@@ -119,6 +121,31 @@ class LaunchHostService : ILaunchHost.Stub {
         runCatching { vd.surface = surface }
         this.width = width
         this.height = height
+    }
+
+    /** Stop drawing, keeping the display and the app: the card and the full screen share one display. */
+    override fun detach() {
+        runCatching { display?.surface = null }
+    }
+
+    override fun wakeMode(mode: Int) {
+        displayWakeMode = mode
+    }
+
+    override fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) {
+        val target = displayId.takeIf { display != null && it >= 0 } ?: return dropped("touchPointers")
+        val n = minOf(pointerIds.size, xs.size, ys.size)
+        if (n <= 0) return
+        // A finger per pointer, as the phone's own screen reports them: a map can be pinched.
+        val props = Array(n) { i -> MotionEvent.PointerProperties().apply { id = pointerIds[i]; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = Array(n) { i ->
+            MotionEvent.PointerCoords().apply {
+                x = HelperInput.onDisplay(xs[i], width); y = HelperInput.onDisplay(ys[i], height); pressure = 1f; size = 1f
+            }
+        }
+        val ev = MotionEvent.obtain(downTime, eventTime, action, n, props, coords, 0, 0, 1f, 1f, 0, 0, SOURCE_TOUCHSCREEN, 0)
+        if (setDisplayId(ev, target)) inject(ev) else dropped("touchPointers, as it can't be sent to display $target")
+        ev.recycle()
     }
 
     override fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) {
@@ -225,14 +252,18 @@ class LaunchHostService : ILaunchHost.Stub {
     // ---------------------------------------------------------------- privileged plumbing (reflection)
 
     /**
-     * Hold the hosted display awake. Some Android 17 devices still suspend it with the physical
-     * display, so wake the phone after a power-off event or when starting while it is already off.
+     * Hold the hosted display awake, per [mode] ([WAKE_PHONE], [WAKE_VIRTUAL], [WAKE_PHYSICAL]):
+     * [WAKE_VIRTUAL] only takes a wake lock for the virtual display, so the driver may power the
+     * phone's own screen off and on as they like while the car screen keeps drawing. Some Android 17
+     * devices still suspend it with the physical display: [WAKE_PHYSICAL] additionally wakes the
+     * phone after a power-off event (or when starting while it is already off).
      */
     // BlockedPrivateApi: this runs in the privileged helper, which exempts PowerManager from the
     // hidden API checks when it starts (exemptHiddenApis); lint only sees the app's target SDK.
     @SuppressLint("BlockedPrivateApi")
     @Suppress("DEPRECATION")
-    private fun enableKeepAwakeFallback(ctx: Context, id: Int) {
+    private fun holdDisplayAwake(ctx: Context, id: Int, mode: Int) {
+        if (mode == WAKE_PHONE) return
         runCatching {
             val pm = ctx.getSystemService(PowerManager::class.java)
             val method = PowerManager::class.java.getDeclaredMethod(
@@ -246,8 +277,10 @@ class LaunchHostService : ILaunchHost.Stub {
             lock.setReferenceCounted(false)
             lock.acquire()
             displayWakeLock = lock
-            Log.i(TAG, "holding display wake lock for display $id")
+            Log.i(TAG, "holding display wake lock for display $id (mode $mode)")
         }.onFailure { Log.w(TAG, "display wake lock failed for display $id", it) }
+
+        if (mode != WAKE_PHYSICAL) return
 
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -351,13 +384,175 @@ class LaunchHostService : ILaunchHost.Stub {
         ctx.packageManager.resolveActivity(Intent(Intent.ACTION_VOICE_COMMAND).setPackage(pkg), 0) != null
     }.getOrDefault(false)
 
-    /** Launch [pkg]'s main activity onto [onDisplay]. */
+    /**
+     * Launch [pkg]'s main activity onto [onDisplay]. When the app already has a live task (a
+     * navigation running on the phone), that task moves to the display instead: starting it over
+     * with CLEAR_TASK would end its route.
+     */
     @SuppressLint("QueryPermissionsNeeded")
     private fun launch(ctx: Context, pkg: String, onDisplay: Int): Boolean = runCatching {
+        if (moveLiveTask(pkg, onDisplay)) return true
         val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) ?: return false
         startOn(ctx, intent, ActivityOptions.makeBasic().setLaunchDisplayId(onDisplay).toBundle())
     }.onFailure { Log.w(TAG, "startActivity($pkg) failed: ${it.message}") }.getOrDefault(false)
+
+    /**
+     * Brings [pkg]'s live task onto [onDisplay] (its navigation keeps running: the task, not a new
+     * activity, moves). True when the move worked; false when there is no live task or it couldn't
+     * move, and the caller starts the app fresh. Every layer logs one line, so a miss says where.
+     */
+    private fun moveLiveTask(pkg: String, onDisplay: Int): Boolean {
+        val atm = runCatching { Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) }
+            .onFailure { Log.w(TAG, "move $pkg: no task manager: ${(it.cause ?: it).message}") }
+            .getOrNull() ?: return false
+        val tasks = findRecentTasks(atm, pkg).ifEmpty { findRootTasks(atm, pkg) }
+        if (tasks.isEmpty()) {
+            Log.i(TAG, "move $pkg: no live task, fresh launch on display $onDisplay")
+            return false
+        }
+        Log.i(TAG, "move $pkg: moving tasks $tasks to display $onDisplay")
+        var moved = false
+        // Bottom first, so the original stacking ends up the same way up (each move also fronts it).
+        for (taskId in tasks.asReversed()) {
+            if (moveTaskTo(atm, taskId, onDisplay)) moved = true
+        }
+        return moved
+    }
+
+    /**
+     * L1: the tasks running [pkg]'s top activities, via getTasks. RecentTaskInfo is public API
+     * (public class, public topActivity/taskId), so no hidden field names are involved; only the
+     * service call itself is tried in the shapes versions have it in. Empty when the call isn't
+     * there or nothing matches, topmost first.
+     */
+    private fun findRecentTasks(atm: Any, pkg: String): List<Int> {
+        val argSets = listOf(arrayOf<Any?>(100), arrayOf<Any?>(100, 0), arrayOf<Any?>(100, 0, 0))
+        val raw = argSets.firstNotNullOfOrNull { args ->
+            runCatching {
+                atm.javaClass.getMethod("getTasks", *args.map { Int::class.javaPrimitiveType }.toTypedArray())
+                    .invoke(atm, *args)
+            }.getOrNull()
+        } ?: run {
+            Log.i(TAG, "move $pkg: L1 getTasks unavailable")
+            return emptyList()
+        }
+        val tasks: List<*> = when (raw) {
+            is List<*> -> raw
+            else -> runCatching { raw.javaClass.getMethod("getList").invoke(raw) as? List<*> }.getOrNull() ?: run {
+                Log.i(TAG, "move $pkg: L1 no task list")
+                return emptyList()
+            }
+        }
+        val matches = tasks.mapNotNull { task ->
+            task ?: return@mapNotNull null
+            val top = runCatching { task.javaClass.getField("topActivity").get(task) }.getOrNull()
+                ?: return@mapNotNull null
+            val topPkg = runCatching { top.javaClass.getMethod("getPackageName").invoke(top) as? String }.getOrNull()
+            if (topPkg == pkg) runCatching { task.javaClass.getField("taskId").getInt(task) }.getOrNull() else null
+        }
+        if (matches.isEmpty()) Log.i(TAG, "move $pkg: L1 scanned ${tasks.size} recent tasks, no match")
+        return matches
+    }
+
+    /**
+     * L2: field-agnostic RootTaskInfo scan (a backup for versions whose getTasks won't answer):
+     * every task mentioning [pkg] in any of its fields, topmost first. Empty when nothing matches.
+     */
+    private fun findRootTasks(atm: Any, pkg: String): List<Int> {
+        val infos = runCatching { atm.javaClass.getMethod("getAllRootTaskInfos").invoke(atm) as? List<*> }
+            .getOrNull() ?: run {
+                Log.i(TAG, "move $pkg: L2 getAllRootTaskInfos unavailable")
+                return emptyList()
+            }
+        if (infos.isNullOrEmpty()) {
+            Log.i(TAG, "move $pkg: L2 no root tasks")
+            return emptyList()
+        }
+        val matches = infos.mapNotNull { info ->
+            info?.takeIf { taskMentionsPackage(it, pkg) }?.let { taskIdOf(it) }
+        }
+        Log.i(TAG, "move $pkg: L2 scanned ${infos.size} root tasks, ${matches.size} match: $matches")
+        return matches
+    }
+
+    /** Whether [rootTask] mentions [pkg] in any of its fields (names, components, flattened text). */
+    private fun taskMentionsPackage(rootTask: Any, pkg: String): Boolean {
+        val fields = runCatching { rootTask.javaClass.declaredFields }.getOrNull() ?: return false
+        return fields.any { f ->
+            runCatching {
+                f.isAccessible = true
+                mentionsPackage(f.get(rootTask), pkg)
+            }.getOrDefault(false)
+        }
+    }
+
+    /** Whether [v] (a field value) names [pkg]. */
+    private fun mentionsPackage(v: Any?, pkg: String): Boolean = when (v) {
+        null -> false
+        is String -> v == pkg || v.startsWith("$pkg/") || v.startsWith("$pkg.")
+        is Array<*> -> v.any { mentionsPackage(it, pkg) }
+        is List<*> -> v.any { mentionsPackage(it, pkg) }
+        else -> runCatching { v.javaClass.getMethod("getPackageName").invoke(v) as? String }.getOrNull() == pkg ||
+            v.toString().contains("$pkg/")
+    }
+
+    /** [rootTask]'s (a RootTaskInfo) own id, or its single child task's. Null when neither reads. */
+    private fun taskIdOf(rootTask: Any): Int? {
+        runCatching { rootTask.javaClass.getField("taskId").getInt(rootTask) }.getOrNull()?.let { return it }
+        return runCatching {
+            (rootTask.javaClass.getField("childTaskIds").get(rootTask) as? IntArray)?.firstOrNull()
+        }.getOrNull()
+    }
+
+    /** Moves [taskId] onto [onDisplay] and forward, through the newest call the version has. */
+    private fun moveTaskTo(atm: Any, taskId: Int, onDisplay: Int): Boolean {
+        val moved = runCatching {
+            atm.javaClass.getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(atm, taskId, onDisplay)
+            true
+        }.recoverCatching {
+            // Before the root-task call: moved a task by id.
+            atm.javaClass.getMethod("moveTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(atm, taskId, onDisplay)
+            true
+        }.onFailure { Log.w(TAG, "move task $taskId to display $onDisplay failed: ${(it.cause ?: it).message}") }
+            .getOrDefault(false)
+        if (!moved) return false
+        runCatching {
+            atm.javaClass.getMethod("moveTaskToFront", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(atm, taskId, 0)
+        }
+        unpinToFullscreen(atm, taskId)
+        Log.i(TAG, "moved task $taskId to display $onDisplay")
+        return true
+    }
+
+    /**
+     * A task arriving in picture-in-picture (or another non-fullscreen mode) would only fill a
+     * corner of the car screen: ask for fullscreen too. Fullscreen tasks are unaffected.
+     *
+     * The call's shape drifts between versions (on this Android 17 build the classic
+     * `(int, int, boolean)` isn't there), so resolve it by name and arity instead of one fixed
+     * signature; when nothing matches, log the shapes that exist so the next run says what to call.
+     */
+    private fun unpinToFullscreen(atm: Any, taskId: Int) {
+        val int = Int::class.javaPrimitiveType
+        val bool = Boolean::class.javaPrimitiveType
+        val m = runCatching { atm.javaClass.getMethod("setTaskWindowingMode", int, int, bool) }.getOrNull()
+            ?: runCatching { atm.javaClass.getMethod("setTaskWindowingMode", int, int) }.getOrNull()
+        if (m == null) {
+            val shapes = atm.javaClass.methods
+                .filter { it.name.contains("WindowingMode", ignoreCase = true) }
+                .joinToString { it.name + it.parameterTypes.joinToString(",", "(", ")") { t -> t.simpleName } }
+            Log.w(TAG, "task $taskId kept its windowing mode: no setTaskWindowingMode(int,int[,boolean]); have: $shapes")
+            return
+        }
+        runCatching {
+            // WINDOWING_MODE_FULLSCREEN is 1 on every version; toTop only exists on the 3-arg shape.
+            if (m.parameterTypes.size == 3) m.invoke(atm, taskId, 1, true) else m.invoke(atm, taskId, 1)
+        }.onFailure { Log.w(TAG, "task $taskId kept its windowing mode: ${(it.cause ?: it).message}") }
+    }
 
     /**
      * Open [pkg]'s voice UI onto [onDisplay] (what the voice button asks of an assistant, as
@@ -499,6 +694,10 @@ class LaunchHostService : ILaunchHost.Stub {
 
     private companion object {
         const val TAG = "AareLaunchHost"
+        /** Wake modes (Settings.standaloneWakeMode): leave it to the phone, virtual display only, also the phone screen. */
+        const val WAKE_PHONE = 0
+        const val WAKE_VIRTUAL = 1
+        const val WAKE_PHYSICAL = 2
         const val SOURCE_TOUCHSCREEN = 0x00001002 // InputDevice.SOURCE_TOUCHSCREEN
         const val SOURCE_KEYBOARD = 0x00000101 // InputDevice.SOURCE_KEYBOARD
         const val INJECT_INPUT_EVENT_MODE_ASYNC = 0

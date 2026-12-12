@@ -104,8 +104,13 @@ class AppLauncher(private val context: Context, private val key: String, private
     override fun keyboardInCar(inCar: Boolean) { runCatching { host?.keyboardInCar(inCar) } }
 
     override fun resize(surface: Surface, width: Int, height: Int, dpi: Int) { runCatching { host?.resize(surface, width, height, dpi) } }
+    override fun detach() { runCatching { host?.detach() } }
+    override fun wakeMode(mode: Int) { runCatching { host?.wakeMode(mode) } }
     override fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) {
         runCatching { host?.touch(downTime, eventTime, action, x, y, pointerId) }
+    }
+    override fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) {
+        runCatching { host?.touchPointers(downTime, eventTime, action, pointerIds, xs, ys) }
     }
     override fun key(eventTime: Long, action: Int, keyCode: Int) { runCatching { host?.key(eventTime, action, keyCode) } }
 

@@ -8,7 +8,7 @@ class LaunchModelTest {
     fun surfacesAreNumberedAsTheyCome() {
         val model = LaunchModel()
         assertEquals(1, model.show())
-        model.send(LaunchEvent.SurfaceGone)
+        model.send(LaunchEvent.SurfaceGone())
         assertEquals(2, model.show())
     }
 
@@ -42,7 +42,7 @@ class LaunchModelTest {
         assertEquals(LaunchPhase.FAILED, model.phase)
         assertEquals(LaunchFailure.NOT_STARTED, model.failure)
 
-        model.send(LaunchEvent.SurfaceGone)
+        model.send(LaunchEvent.SurfaceGone())
         assertEquals(LaunchPhase.FAILED, model.phase)
         model.show()
         assertEquals(LaunchPhase.STARTING, model.phase)

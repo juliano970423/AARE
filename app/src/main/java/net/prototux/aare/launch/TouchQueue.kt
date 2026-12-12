@@ -11,6 +11,16 @@ internal sealed interface HelperCall {
         fun sameGesture(other: Touch) = downTime == other.downTime && pointerId == other.pointerId
     }
 
+    /** A whole multi-pointer event (a map pinch): never merged, as one event carries every pointer. */
+    class TouchPointers(
+        val downTime: Long,
+        val eventTime: Long,
+        val action: Int,
+        val pointerIds: IntArray,
+        val xs: FloatArray,
+        val ys: FloatArray,
+    ) : HelperCall
+
     data class Key(val eventTime: Long, val action: Int, val keyCode: Int) : HelperCall
 
     /** Any other call (connect and start, resize, view, release...): never merged, never dropped. */

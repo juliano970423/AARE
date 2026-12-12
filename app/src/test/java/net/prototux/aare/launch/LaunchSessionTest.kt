@@ -71,8 +71,11 @@ class LaunchSessionTest {
         }
         override fun startAssistant(surface: Surface, width: Int, height: Int, dpi: Int, pkg: String): Int = start(surface, width, height, dpi, pkg, false)
         override fun keyboardInCar(inCar: Boolean) = note("keyboardInCar $inCar")
+        override fun wakeMode(mode: Int) = note("wakeMode $mode")
         override fun resize(surface: Surface, width: Int, height: Int, dpi: Int) = note("resize ${width}x$height")
+        override fun detach() = note("detach")
         override fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) = note("touch $action@$eventTime")
+        override fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) = note("touchPointers $action@$eventTime")
         override fun key(eventTime: Long, action: Int, keyCode: Int) = note("key $action")
         override fun view(uri: String, pkg: String): Boolean { note("view $uri"); return connected }
         override fun abandonConnect() {
@@ -304,7 +307,7 @@ class LaunchSessionTest {
     @Test
     fun aSurfaceThatWentDuringItsStartHasItsHelperLetGoAndTheNextOneStartsAgain() {
         val a = Screen("a")
-        a.helper.duringStart = { a.model.send(LaunchEvent.SurfaceGone) }
+        a.helper.duringStart = { a.model.send(LaunchEvent.SurfaceGone()) }
         a.show()
         assertEquals(listOf("a connect a", "a keyboardInCar true", "a start 800x480", "a stop", "a unbind"), calls)
         assertEquals(emptyList<Boolean>(), a.started)
@@ -323,7 +326,7 @@ class LaunchSessionTest {
         val stopMayEnd = CountDownLatch(1).also { a.helper.stopMayEnd = it }
         val connectedDuringStop = AtomicReference<Boolean>()
         val asked = CountDownLatch(1)
-        a.helper.duringStart = { a.model.send(LaunchEvent.SurfaceGone) }
+        a.helper.duringStart = { a.model.send(LaunchEvent.SurfaceGone()) }
         a.helper.duringStop = {
             connectedDuringStop.set(a.session.connected)
             a.tap(10)
@@ -468,7 +471,7 @@ class LaunchSessionTest {
         val queue = Held()
         val a = Screen("a", queue)
         a.show()
-        a.model.send(LaunchEvent.SurfaceGone)
+        a.model.send(LaunchEvent.SurfaceGone())
         queue.run()
         assertEquals(listOf("a unbind"), calls)
         assertEquals(emptyList<Boolean>(), a.started)
@@ -483,7 +486,7 @@ class LaunchSessionTest {
     fun aSurfaceAfterADriveIsHandedToTheAppThatKeptRunning() {
         val a = Screen("a")
         a.show(resumeAfterDrive = true)
-        a.model.send(LaunchEvent.SurfaceGone)
+        a.model.send(LaunchEvent.SurfaceGone())
         calls.clear()
         a.show(a.picture(1024, 600), resumeAfterDrive = true)
         assertEquals(listOf("a resize 1024x600"), calls)

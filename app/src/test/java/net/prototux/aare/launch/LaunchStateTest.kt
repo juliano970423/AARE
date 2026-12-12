@@ -2,6 +2,7 @@ package net.prototux.aare.launch
 
 import net.prototux.aare.launch.LaunchEffect.Connect
 import net.prototux.aare.launch.LaunchEffect.DestinationLost
+import net.prototux.aare.launch.LaunchEffect.Detach
 import net.prototux.aare.launch.LaunchEffect.KeyboardInCar
 import net.prototux.aare.launch.LaunchEffect.Log
 import net.prototux.aare.launch.LaunchEffect.Release
@@ -62,7 +63,7 @@ class LaunchStateTest {
     @Test
     fun aNewSurfaceForAStartedAppThatKeepsRunningOnlyResizes() {
         for (event in listOf(SurfaceAvailable(2, resumeAfterDrive = true), SurfaceAvailable(2, audioOnly = true))) {
-            val run = started().apply { send(SurfaceGone, SurfaceShown) }
+            val run = started().apply { send(SurfaceGone(), SurfaceShown) }
             assertEquals("$event", listOf(Resize), run.send(event))
             assertEquals(LaunchPhase.STARTED, run.state.phase)
         }
@@ -75,7 +76,7 @@ class LaunchStateTest {
 
     @Test
     fun aNewSurfaceForAnyOtherStartedAppStartsItAgain() {
-        val run = started().apply { send(SurfaceGone, SurfaceShown) }
+        val run = started().apply { send(SurfaceGone(), SurfaceShown) }
         assertEquals(listOf(SpawnWorker(2)), run.send(SurfaceAvailable(2)))
         // Still "started" meanwhile: no "Starting" over the relaunch.
         assertEquals(LaunchPhase.STARTED, run.state.phase)
@@ -105,7 +106,7 @@ class LaunchStateTest {
     fun disposedDuringConnectReleasesAgainAndNeverStarts() {
         val run = parked()
         run.send(SurfaceAvailable(1), WorkerStarted(1))
-        assertEquals(listOf(Release), run.send(SurfaceGone, Disposed))
+        assertEquals(listOf(Detach, Release), run.send(SurfaceGone(), Disposed))
         // The connection comes back to a screen that is gone: released once more, nothing started.
         assertEquals(listOf(Release), run.send(ConnectResult(1, connected = true)))
         assertEquals(LaunchPhase.STARTING, run.state.phase)
@@ -115,28 +116,28 @@ class LaunchStateTest {
     @Test
     fun disposedDuringAConnectThatFailsReleasesToo() {
         val run = parked()
-        run.send(SurfaceAvailable(1), WorkerStarted(1), SurfaceGone, Disposed)
+        run.send(SurfaceAvailable(1), WorkerStarted(1), SurfaceGone(), Disposed)
         assertEquals(listOf(Release), run.send(ConnectResult(1, connected = false)))
     }
 
     @Test
     fun disposedBeforeTheWorkerRunsReleasesWithoutConnecting() {
         val run = parked()
-        run.send(SurfaceAvailable(1), SurfaceGone, Disposed)
+        run.send(SurfaceAvailable(1), SurfaceGone(), Disposed)
         assertEquals(listOf(Release), run.send(WorkerStarted(1)))
     }
 
     @Test
     fun disposedDuringStartReleasesWhatWasStarted() {
         val run = parked()
-        run.send(SurfaceAvailable(1), WorkerStarted(1), ConnectResult(1, true), SurfaceGone, Disposed)
+        run.send(SurfaceAvailable(1), WorkerStarted(1), ConnectResult(1, true), SurfaceGone(), Disposed)
         assertEquals(listOf(Release), run.send(StartResult(1, 7)))
     }
 
     @Test
     fun disposedBeforeTheReportIsHeardStartsNothing() {
         val run = parked()
-        run.send(SurfaceAvailable(1), WorkerStarted(1), ConnectResult(1, true), StartResult(1, 7), SurfaceGone, Disposed)
+        run.send(SurfaceAvailable(1), WorkerStarted(1), ConnectResult(1, true), StartResult(1, 7), SurfaceGone(), Disposed)
         assertEquals(emptyList<LaunchEffect>(), run.send(StartReported(1, 7)))
         assertEquals(false, run.state.started)
     }
@@ -193,7 +194,7 @@ class LaunchStateTest {
 
     @Test
     fun aStartedAppWhoseRelaunchFailsIsNotShownAsStarted() {
-        val run = started().apply { send(SurfaceGone, SurfaceShown, SurfaceAvailable(2), WorkerStarted(2), ConnectResult(2, true)) }
+        val run = started().apply { send(SurfaceGone(), SurfaceShown, SurfaceAvailable(2), WorkerStarted(2), ConnectResult(2, true)) }
         run.send(StartResult(2, LaunchCode.NOT_STARTED), StartReported(2, LaunchCode.NOT_STARTED))
         assertEquals(false, run.state.started)
         assertEquals(LaunchPhase.FAILED, run.state.phase)
@@ -205,7 +206,7 @@ class LaunchStateTest {
             val run = failed(code)
             assertEquals("$code", failure, run.state.failure)
             // "Starting" from the new surface's first frame, not the old failure until its picture is there.
-            run.send(SurfaceGone)
+            run.send(SurfaceGone())
             assertEquals("$code", LaunchPhase.FAILED, run.state.phase)
             run.send(SurfaceShown)
             assertEquals("$code", LaunchPhase.STARTING, run.state.phase)
@@ -230,7 +231,7 @@ class LaunchStateTest {
 
     @Test
     fun aSurfaceOfAnEarlierNumberLeavesTheFailureShown() {
-        val run = parked().apply { send(SurfaceGone, SurfaceShown) }
+        val run = parked().apply { send(SurfaceGone(), SurfaceShown) }
         run.send(SurfaceAvailable(2), WorkerStarted(2), ConnectResult(2, true), StartResult(2, -1), StartReported(2, -1))
         // Its worker is started as before, and releases once it finds its surface gone.
         assertEquals(listOf(SpawnWorker(1)), run.send(SurfaceAvailable(1)))
@@ -250,7 +251,7 @@ class LaunchStateTest {
     @Test
     fun aFailureReportedToAScreenThatIsGoneIsNeitherShownNorLogged() {
         val run = parked()
-        run.send(SurfaceAvailable(1), WorkerStarted(1), ConnectResult(1, true), StartResult(1, -1), SurfaceGone, Disposed)
+        run.send(SurfaceAvailable(1), WorkerStarted(1), ConnectResult(1, true), StartResult(1, -1), SurfaceGone(), Disposed)
         assertEquals(emptyList<LaunchEffect>(), run.send(StartReported(1, -1)))
         assertEquals(null, run.state.failure)
     }
@@ -273,7 +274,7 @@ class LaunchStateTest {
     /** The screen closed while the helper was asked: the place is lost all the same, so it is told. */
     @Test
     fun aPlaceNotOpenedIsToldEvenAfterTheScreenIsGone() {
-        val run = started().apply { send(PendingDestination("geo:1,2"), SurfaceGone, Disposed) }
+        val run = started().apply { send(PendingDestination("geo:1,2"), SurfaceGone(), Disposed) }
         assertEquals(listOf(DestinationLost), run.send(ViewResult(opened = false)))
     }
 
@@ -289,7 +290,7 @@ class LaunchStateTest {
         assertEquals(emptyList<LaunchEffect>(), run.send(HelperDied))
         assertEquals(LaunchPhase.DIED, run.state.phase)
         // Not started any more, so even an app that keeps running is started again.
-        run.send(SurfaceGone, SurfaceShown)
+        run.send(SurfaceGone(), SurfaceShown)
         assertEquals(listOf(SpawnWorker(2)), run.send(SurfaceAvailable(2, resumeAfterDrive = true)))
         assertEquals(LaunchPhase.DIED, run.state.phase)
         run.send(WorkerStarted(2), ConnectResult(2, true), StartResult(2, 8), StartReported(2, 8))
@@ -299,13 +300,13 @@ class LaunchStateTest {
     /** Only a start that works clears it: one that fails leaves the app "stopped", not its own failure. */
     @Test
     fun aDeadHelperStaysShownWhenTheNewStartFails() {
-        val run = started().apply { send(HelperDied, SurfaceGone, SurfaceShown) }
+        val run = started().apply { send(HelperDied, SurfaceGone(), SurfaceShown) }
         run.send(SurfaceAvailable(2), WorkerStarted(2), ConnectResult(2, true), StartResult(2, -1))
         // Logged and told to the owner like any failed start.
         assertEquals(listOf(Log(LaunchFailure.NO_DISPLAY), Result(false)), run.send(StartReported(2, -1)))
         assertEquals(LaunchPhase.DIED, run.state.phase)
         // The next surface takes the failure away, not the dead helper.
-        run.send(SurfaceGone, SurfaceShown, SurfaceAvailable(3))
+        run.send(SurfaceGone(), SurfaceShown, SurfaceAvailable(3))
         assertEquals(null, run.state.failure)
         assertEquals(LaunchPhase.DIED, run.state.phase)
     }
@@ -343,16 +344,40 @@ class LaunchStateTest {
     @Test
     fun drivingDropsTheSurfaceAndReleasesNothing() {
         val run = started()
-        assertEquals(emptyList<LaunchEffect>(), run.send(SurfaceGone))
+        assertEquals(listOf(Detach), run.send(SurfaceGone()))
         assertEquals(false, run.state.shown)
         assertEquals(LaunchPhase.STARTED, run.state.phase)
+    }
+
+    /** Tapping an app again while its picture is on screen starts it again there (a route pulled back). */
+    @Test
+    fun aReentryWithAPictureOnScreenStartsAgain() {
+        val run = started()
+        assertEquals(listOf(SpawnWorker(1)), run.send(LaunchEvent.Reentry(picture = true)))
+        // Still "started" meanwhile: no "Starting" over the app's own picture.
+        assertEquals(LaunchPhase.STARTED, run.state.phase)
+    }
+
+    /** With its screen closed, the next surface starts it again rather than only getting the picture. */
+    @Test
+    fun aReentryWithNothingOnScreenWaitsForTheNextSurface() {
+        val run = started().apply { send(SurfaceGone(), SurfaceShown) }
+        assertEquals(emptyList<LaunchEffect>(), run.send(LaunchEvent.Reentry(picture = false)))
+        // Even for a display the app kept running on: the re-entry was asked for.
+        assertEquals(listOf(SpawnWorker(2)), run.send(SurfaceAvailable(2, resumeAfterDrive = true)))
+    }
+
+    @Test
+    fun aReentryBeforeTheAppStartedDoesNothing() {
+        assertEquals(emptyList<LaunchEffect>(), parked().send(LaunchEvent.Reentry(picture = false)))
+        assertEquals(emptyList<LaunchEffect>(), parked().send(LaunchEvent.Reentry(picture = true)))
     }
 
     /** Each surface has its own worker: one left over from before a drive releases, new surface or not. */
     @Test
     fun aWorkerOfASurfaceGoneReleasesEvenWithANewSurfaceShown() {
         val run = parked()
-        run.send(SurfaceAvailable(1), WorkerStarted(1), SurfaceGone, SurfaceShown)
+        run.send(SurfaceAvailable(1), WorkerStarted(1), SurfaceGone(), SurfaceShown)
         assertEquals(listOf(SpawnWorker(2)), run.send(SurfaceAvailable(2)))
         assertEquals(listOf(Release), run.send(ConnectResult(1, connected = true)))
         assertEquals(listOf(Start(2)), run.send(WorkerStarted(2), ConnectResult(2, connected = true)).takeLast(1))
@@ -365,7 +390,7 @@ class LaunchStateTest {
     /** A view that outlived its surface: the worker is made, and releases as soon as it runs. */
     @Test
     fun aSurfaceOfAnEarlierNumberStartsNothing() {
-        val run = parked().apply { send(SurfaceGone, SurfaceShown) }
+        val run = parked().apply { send(SurfaceGone(), SurfaceShown) }
         assertEquals(listOf(SpawnWorker(1)), run.send(SurfaceAvailable(1)))
         assertEquals(listOf(Release), run.send(WorkerStarted(1)))
     }

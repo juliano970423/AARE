@@ -17,9 +17,15 @@ interface LaunchHelper {
     val connected: Boolean
     fun start(surface: Surface, width: Int, height: Int, dpi: Int, pkg: String, keepDisplayAwake: Boolean): Int
     fun startAssistant(surface: Surface, width: Int, height: Int, dpi: Int, pkg: String): Int
+    /** How the display [start] makes is kept awake, before it starts: see Settings.standaloneWakeMode. */
+    fun wakeMode(mode: Int)
     fun keyboardInCar(inCar: Boolean)
     fun resize(surface: Surface, width: Int, height: Int, dpi: Int)
+    /** Stop drawing into the car screen's surface, keeping the display and the app running. */
+    fun detach()
     fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int)
+    /** A multi-pointer touch (a map pinched): [pointerIds], [xs] and [ys] list the pointers in the event. */
+    fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray)
     fun key(eventTime: Long, action: Int, keyCode: Int)
     fun view(uri: String, pkg: String): Boolean
     /** Gives up a [connect] that waits, which returns false now, as those after it do. A bound helper stays. Does not block. */
@@ -71,6 +77,8 @@ internal class LaunchSession(
     @Volatile private var lettingGo = false
     /** The surface last handed over, to release when the next one replaces it. Only read and written on [queue]. */
     private var held: Surface? = null
+    /** The picture last handed over, for a re-entry to start into. Guarded by [lock]. */
+    private var heldPicture: Picture? = null
 
     /** Whether a helper is bound now, and not being let go: calls made without one do nothing. */
     val connected: Boolean get() = !released && !lettingGo && helper.connected
@@ -107,6 +115,36 @@ internal class LaunchSession(
         if (LaunchEffect.Resize in send(LaunchEvent.SurfaceResized)) resize(picture, dpi) else releaseSurface(picture.surface)
     }
 
+    /** Surface [number] left the screen: once no surface is left, the display stops drawing into it. */
+    fun surfaceGone(number: Int) {
+        for (effect in send(LaunchEvent.SurfaceGone(number))) if (effect is LaunchEffect.Detach) detach()
+    }
+
+    /**
+     * Starts the app again on the picture it has (tapping it again after its task moved away, or
+     * its screen went blank): a live task moves back onto the display, otherwise the app starts
+     * fresh. [start] runs on the worker, as with [surfaceAvailable]; nothing happens without a
+     * picture, and the next surface starts the app (see [LaunchEvent.Reentry]).
+     */
+    fun reentry(
+        start: (LaunchHelper, Picture) -> Int,
+        onStarted: (Boolean) -> Unit = {},
+    ) {
+        val picture = synchronized(lock) { heldPicture }
+        for (effect in send(LaunchEvent.Reentry(picture != null))) {
+            if (effect !is LaunchEffect.SpawnWorker) continue
+            val into = picture ?: continue
+            handOver(into) { steps(send(LaunchEvent.WorkerStarted(effect.surface)), into, start, onStarted) }
+        }
+    }
+
+    private fun detach() {
+        post(HelperCall.Step {
+            helper.detach()
+            synchronized(lock) { heldPicture = null }
+        })
+    }
+
     fun keyboardInCar(inCar: Boolean) {
         post(HelperCall.Step { helper.keyboardInCar(inCar) })
     }
@@ -126,6 +164,10 @@ internal class LaunchSession(
 
     fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int) {
         input(HelperCall.Touch(downTime, eventTime, action, x, y, pointerId))
+    }
+
+    fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) {
+        input(HelperCall.TouchPointers(downTime, eventTime, action, pointerIds, xs, ys))
     }
 
     fun key(eventTime: Long, action: Int, keyCode: Int) {
@@ -166,6 +208,7 @@ internal class LaunchSession(
         val asked = post(HelperCall.Step {
             call()
             hold(picture.surface)
+            synchronized(lock) { heldPicture = picture }
         })
         if (!asked) releaseSurface(picture.surface)
     }
@@ -195,6 +238,7 @@ internal class LaunchSession(
         val call = synchronized(lock) { waiting.first().also { waiting = waiting.drop(1) } }
         when (call) {
             is HelperCall.Touch -> helper.touch(call.downTime, call.eventTime, call.action, call.x, call.y, call.pointerId)
+            is HelperCall.TouchPointers -> helper.touchPointers(call.downTime, call.eventTime, call.action, call.pointerIds, call.xs, call.ys)
             is HelperCall.Key -> helper.key(call.eventTime, call.action, call.keyCode)
             is HelperCall.Step -> call.run()
         }

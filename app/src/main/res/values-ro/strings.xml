@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Acestea nu sunt aplicații Android Auto: AARE afișează ecranul normal al telefonului, implicit doar la parcare, și necesită root sau Shizuku. Folosește pe propriul risc.</string>
     <string name="standalone_toggle_title">Lansează aplicații de telefon pe ecranul mașinii</string>
     <string name="standalone_toggle_subtitle">Alege aplicațiile de mai jos și, pentru fiecare, ce are voie să facă în timpul condusului.</string>
-    <string name="standalone_keep_awake_title">Mod fără repaus pentru aplicațiile independente</string>
-    <string name="standalone_keep_awake_subtitle">Menține ecranul fizic al telefonului activ cât timp o aplicație este deschisă. Pe telefoanele Android 17 afectate, afișajele virtuale se opresc atunci când ecranul telefonului este stins. Consumă mai multă baterie.</string>
     <string name="standalone_need_root">Necesită root sau Shizuku. Configurează unul dintre ele în Audio mașină, apoi revino.</string>
     <string name="standalone_not_native">Nu este o aplicație Android Auto · utilizare la parcare</string>
     <string name="standalone_starting">Se pornește…</string>

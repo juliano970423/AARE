@@ -634,8 +634,6 @@
     <string name="standalone_section_warning">這些不是 Android Auto 軟體：AARE 會顯示它們一般的手機畫面，預設只在停車時顯示，且需要 root 或 Shizuku。使用風險自負。</string>
     <string name="standalone_toggle_title">在車機畫面上啟動手機軟體</string>
     <string name="standalone_toggle_subtitle">在下方挑選軟體，並為每個軟體設定行駛時可執行的操作。</string>
-    <string name="standalone_keep_awake_title">獨立軟體的防休眠模式</string>
-    <string name="standalone_keep_awake_subtitle">軟體開啟期間，讓手機實體螢幕保持亮起。在受影響的 Android 17 手機上，手機螢幕關閉時虛擬顯示器會停止。會消耗較多電量。</string>
     <string name="standalone_need_root">需要 root 或 Shizuku。請在音訊設定中設定其中一個，然後再回來。</string>
     <string name="standalone_not_native">非 Android Auto 軟體 · 僅限停車時使用</string>
     <string name="standalone_starting">啟動中…</string>

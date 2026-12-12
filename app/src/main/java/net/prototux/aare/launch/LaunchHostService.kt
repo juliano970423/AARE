@@ -231,6 +231,22 @@ class LaunchHostService : ILaunchHost.Stub {
         displayId.takeIf { display != null && it >= 0 }?.let { keyboard(it, inCar) }
     }
 
+    /**
+     * Whether [packageName] still has a task on the display [start] made: it may have been moved to
+     * the phone (a tap there) or died, leaving the car screen blank while this helper lives on.
+     */
+    override fun hasTask(packageName: String): Boolean = runCatching {
+        val id = displayId
+        if (id < 0) return false
+        val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+        val infos = atm.javaClass.getMethod("getAllRootTaskInfos").invoke(atm) as? List<*> ?: return false
+        infos.any { info ->
+            info != null &&
+                runCatching { info.javaClass.getField("displayId").getInt(info) }.getOrDefault(-1) == id &&
+                taskMentionsPackage(info, packageName)
+        }
+    }.onFailure { Log.w(TAG, "hasTask($packageName): ${(it.cause ?: it).message}") }.getOrDefault(false)
+
     override fun stop() {
         screenOffReceiver?.let { receiver ->
             receiverContext?.let { context -> runCatching { context.unregisterReceiver(receiver) } }

@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Queste non sono app Android Auto: AARE mostra la loro normale schermata del telefono, per impostazione predefinita solo da parcheggiati, e richiede root o Shizuku. Usale a tuo rischio.</string>
     <string name="standalone_toggle_title">Avvia app del telefono sullo schermo dell\'auto</string>
     <string name="standalone_toggle_subtitle">Scegli le app qui sotto e, per ciascuna, cosa può fare durante la guida.</string>
-    <string name="standalone_keep_awake_title">Modalità no-sleep per le app standalone</string>
-    <string name="standalone_keep_awake_subtitle">Mantiene attivo lo schermo fisico del telefono mentre un\'app è aperta. Sui telefoni Android 17 interessati, gli schermi virtuali si interrompono quando lo schermo del telefono è spento. Consuma più batteria.</string>
     <string name="standalone_need_root">Richiede root o Shizuku. Configuralo in Audio auto, poi torna qui.</string>
     <string name="standalone_not_native">Non è un\'app Android Auto · uso da parcheggiati</string>
     <string name="standalone_starting">Avvio…</string>

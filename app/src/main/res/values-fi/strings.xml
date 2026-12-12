@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Nämä eivät ole Android Auto -sovelluksia: AARE näyttää niiden tavallisen puhelinnäytön, oletuksena vain pysäköitynä, ja vaatii root- tai Shizuku-oikeudet. Käytä omalla vastuullasi.</string>
     <string name="standalone_toggle_title">Käynnistä puhelinsovelluksia auton näytöllä</string>
     <string name="standalone_toggle_subtitle">Valitse sovellukset alta ja kullekin, mitä se saa tehdä ajon aikana.</string>
-    <string name="standalone_keep_awake_title">Ei-unitila itsenäisille sovelluksille</string>
-    <string name="standalone_keep_awake_subtitle">Pitää puhelimen fyysisen näytön herätettynä, kun sovellus on avoinna. Vaikutuksen alaisilla Android 17 -puhelimilla virtuaalinäytöt pysähtyvät, kun puhelimen näyttö on pois päältä. Kuluttaa enemmän akkua.</string>
     <string name="standalone_need_root">Vaatii root- tai Shizuku-oikeudet. Ota jompikumpi käyttöön Auton äänet -sivulla ja palaa sitten takaisin.</string>
     <string name="standalone_not_native">Ei Android Auto -sovellus · käyttö pysäköitynä</string>
     <string name="standalone_starting">Käynnistyy…</string>

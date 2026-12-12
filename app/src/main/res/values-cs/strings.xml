@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Toto nejsou aplikace Android Auto: AARE zobrazuje jejich běžnou obrazovku telefonu, ve výchozím nastavení jen při zaparkování, a vyžaduje root nebo Shizuku. Používáte na vlastní riziko.</string>
     <string name="standalone_toggle_title">Spouštět aplikace telefonu na obrazovce auta</string>
     <string name="standalone_toggle_subtitle">Vyberte aplikace níže a u každé, co smí dělat během jízdy.</string>
-    <string name="standalone_keep_awake_title">Režim bez spánku pro samostatné aplikace</string>
-    <string name="standalone_keep_awake_subtitle">Udržuje fyzickou obrazovku telefonu probuzenou, když je aplikace otevřená. Na postižených telefonech s Androidem 17 se virtuální obrazovky zastaví, když je obrazovka telefonu vypnutá. Spotřebovává více baterie.</string>
     <string name="standalone_need_root">Vyžaduje root nebo Shizuku. Nastavte jedno z nich na stránce Zvuk v autě a pak se vraťte.</string>
     <string name="standalone_not_native">Není aplikací Android Auto · použití při zaparkování</string>
     <string name="standalone_starting">Spouští se…</string>

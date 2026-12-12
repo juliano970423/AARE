@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Đây không phải là ứng dụng Android Auto: AARE hiển thị màn hình điện thoại bình thường của chúng, mặc định chỉ khi đã đỗ xe, và cần root hoặc Shizuku. Sử dụng với rủi ro của riêng bạn.</string>
     <string name="standalone_toggle_title">Khởi chạy ứng dụng điện thoại trên màn hình xe</string>
     <string name="standalone_toggle_subtitle">Chọn ứng dụng bên dưới, và với mỗi ứng dụng, những gì nó được làm khi đang lái xe.</string>
-    <string name="standalone_keep_awake_title">Chế độ không ngủ cho ứng dụng độc lập</string>
-    <string name="standalone_keep_awake_subtitle">Giữ màn hình vật lý của điện thoại luôn sáng khi có ứng dụng đang mở. Trên các điện thoại Android 17 bị ảnh hưởng, màn hình ảo sẽ dừng khi màn hình điện thoại tắt. Tiêu tốn nhiều pin hơn.</string>
     <string name="standalone_need_root">Cần root hoặc Shizuku. Thiết lập một trong hai ở Âm thanh xe hơi, rồi quay lại.</string>
     <string name="standalone_not_native">Không phải ứng dụng Android Auto · dùng khi đã đỗ xe</string>
     <string name="standalone_starting">Đang khởi động…</string>

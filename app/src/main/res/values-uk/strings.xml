@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Це не застосунки Android Auto: AARE показує їхній звичайний екран телефону, типово лише під час паркування, і потребує root або Shizuku. Використовуйте на власний ризик.</string>
     <string name="standalone_toggle_title">Запуск застосунків телефону на екрані автомобіля</string>
     <string name="standalone_toggle_subtitle">Виберіть застосунки нижче і для кожного — що йому можна під час керування.</string>
-    <string name="standalone_keep_awake_title">Режим без вимкнення екрана для автономних застосунків</string>
-    <string name="standalone_keep_awake_subtitle">Не дає фізичному екрану телефону вимикатися, поки застосунок відкрито. На вразливих телефонах з Android 17 віртуальні дисплеї зупиняються, коли екран телефону вимкнено. Витрачає більше заряду батареї.</string>
     <string name="standalone_need_root">Потрібен root або Shizuku. Налаштуйте одне з них на сторінці Звук в автомобілі, а потім поверніться.</string>
     <string name="standalone_not_native">Не застосунок Android Auto · використання під час паркування</string>
     <string name="standalone_starting">Запуск…</string>

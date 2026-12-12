@@ -2,35 +2,40 @@ package net.prototux.aare.ui.car
 
 import android.graphics.SurfaceTexture
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxWidth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import net.prototux.aare.R
 import net.prototux.aare.host.Assistants
 import net.prototux.aare.host.CarRuntime
@@ -42,6 +47,7 @@ import net.prototux.aare.launch.LaunchHelper
 import net.prototux.aare.launch.LaunchModel
 import net.prototux.aare.launch.LaunchPhase
 import net.prototux.aare.launch.LaunchSession
+import net.prototux.aare.launch.NavLaunch
 import net.prototux.aare.launch.Picture
 import net.prototux.aare.media.Placeholder
 import java.util.concurrent.atomic.AtomicInteger
@@ -80,17 +86,28 @@ internal fun StandaloneAppScreen(
      * another's. Must follow from [packageName] alone, which the session below is remembered by.
      */
     helperKey: String = AppLauncher.appKey(packageName),
+    /**
+     * A navigation app's display owned by the runtime, shared with its dashboard card: passing it
+     * in, the screen doesn't bind a helper of its own and doesn't release it when it closes. Null
+     * for every other launched app, which gets a display of its own for as long as its screen lives.
+     */
+    nav: NavLaunch? = null,
 ) {
     val context = LocalContext.current
-    val model = remember(packageName) { LaunchModel() }
+    // Both are always made (a remember can't be conditional), but only the ones in use are opened
+    // for a shared display: a nav app's own session starts nothing and is never released, as the
+    // runtime keeps the shared one.
+    val ownModel = remember(packageName) { LaunchModel() }
+    val model = nav?.model ?: ownModel
     // The helper died under the app: its display is gone, so the screen says so rather than show a
     // frozen picture. A new surface (parking again, reopening) connects a new helper.
     val latestRuntime by rememberUpdatedState(runtime)
-    val session = remember(packageName) {
-        LaunchSession.open(context, helperKey, packageName, model::send,
-            onHelperDied = { model.send(LaunchEvent.HelperDied) },
+    val ownSession = remember(packageName) {
+        LaunchSession.open(context, helperKey, packageName, ownModel::send,
+            onHelperDied = { ownModel.send(LaunchEvent.HelperDied) },
             onDestinationLost = { latestRuntime.noticeDestinationNotOpened() })
     }
+    val session = nav?.session ?: ownSession
     val started = model.started
 
     val backOverride by rememberUpdatedState(onBack)
@@ -109,7 +126,9 @@ internal fun StandaloneAppScreen(
             runtime.unregisterScreenBack(appId, back)
             // A place that never made it (no launcher) mustn't come back on the next, unrelated open.
             runtime.standaloneViews.remove(packageName)
-            if (LaunchEffect.Release in model.send(LaunchEvent.Disposed)) session.release()
+            // A shared display belongs to the runtime (its dashboard card may show it next), which
+            // releases it when the app leaves the car screen: only a screen's own ends with it.
+            if (nav == null && LaunchEffect.Release in model.send(LaunchEvent.Disposed)) session.release()
         }
     }
 
@@ -135,17 +154,32 @@ internal fun StandaloneAppScreen(
         }
     }
 
+    // Starts the app again on the picture it has: a live task moves back onto the display,
+    // otherwise the app starts fresh. For the button over a blank screen.
+    val bringBackStart: (LaunchHelper, Picture) -> Int = { helper, picture ->
+        helper.keyboardInCar(!runtime.ui.drivingRestricted)
+        helper.wakeMode(runtime.settings.standaloneWakeMode)
+        helper.start(picture.surface, picture.width, picture.height, runtime.densityDpi, packageName, keepDisplayAwake = false)
+    }
+
     Box(modifier.background(Color.Black)) {
         if (!driving) {
             // On a car with a knob and no touch, a cursor stands in for the finger.
             CursorPane(Modifier.fillMaxSize()) {
                 LaunchedAppSurface(model, session, packageName, runtime.densityDpi, Modifier.fillMaxSize(),
-                    start = { helper, surface, w, h -> helper.keyboardInCar(!runtime.ui.drivingRestricted); helper.start(surface, w, h, runtime.densityDpi, packageName, runtime.settings.standaloneKeepScreenAwake) },
-                    resumeAfterDrive = resumeAfterDrive, audioOnly = audioOnly)
+                    start = { helper, surface, w, h ->
+                        helper.keyboardInCar(!runtime.ui.drivingRestricted)
+                        helper.wakeMode(runtime.settings.standaloneWakeMode)
+                        helper.start(surface, w, h, runtime.densityDpi, packageName, keepDisplayAwake = false)
+                    },
+                    // A shared display is always handed the new surface: its card and its full screen
+                    // are the same display, and a restart would end the route.
+                    resumeAfterDrive = nav != null || resumeAfterDrive, audioOnly = audioOnly)
             }
-            // A quiet reminder that this isn't an Android Auto app.
+            // A quiet reminder that this isn't an Android Auto app. A navigation app runs while
+            // driving too, so it doesn't say "parked use".
             Text(
-                stringResource(R.string.standalone_not_native),
+                stringResource(if (nav != null) R.string.standalone_not_native_navigation else R.string.standalone_not_native),
                 style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
@@ -157,6 +191,9 @@ internal fun StandaloneAppScreen(
                 LaunchPhase.STARTING -> Placeholder(stringResource(R.string.standalone_starting), loading = true)
                 LaunchPhase.STARTED -> Unit
             }
+            // A shared display whose app left it (a tap on the phone, or its task died) shows a
+            // blank picture: offer to bring it back rather than leave the driver with black.
+            if (nav != null) BringBackOverlay(session, started, Modifier.fillMaxSize(), bringBackStart)
         } else {
             if (audioOnly) Placeholder(stringResource(R.string.standalone_audio_only_driving), loading = false, icon = Icons.Rounded.Headphones)
             else Placeholder(stringResource(R.string.standalone_paused_driving), loading = false, icon = Icons.Rounded.PauseCircle)
@@ -208,7 +245,9 @@ internal fun LaunchedAppSurface(
     val number = remember(model) { AtomicInteger() }
     DisposableEffect(model) {
         number.set(model.show())
-        onDispose { model.send(LaunchEvent.SurfaceGone) }
+        // The next surface may already be on screen (a card's map and its full screen share one
+        // display): only when the last one goes does the display stop drawing.
+        onDispose { session.surfaceGone(number.get()) }
     }
     val latestStart by rememberUpdatedState(start)
     val latestOnStarted by rememberUpdatedState(onStarted)
@@ -241,24 +280,125 @@ internal fun LaunchedAppSurface(
         },
         modifier = modifier,
     )
-    // Forward the car's touches to the launched app's display (single pointer for now).
-    Box(modifier.pointerInput(packageName) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val t0 = down.uptimeMillis
-            session.touch(t0, t0, MotionEvent.ACTION_DOWN, down.position.x, down.position.y, 0)
-            down.consume()
-            while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                if (change.pressed) {
-                    session.touch(t0, change.uptimeMillis, MotionEvent.ACTION_MOVE, change.position.x, change.position.y, 0)
-                } else {
-                    session.touch(t0, change.uptimeMillis, MotionEvent.ACTION_UP, change.position.x, change.position.y, 0)
-                    change.consume()
-                    break
-                }
-                change.consume()
-            }
-        }
+    // Forward the car's touches to the launched app's display: every pointer in the event, so a
+    // map can be pinched, not just panned.
+    Box(modifier.pointerInteropFilter { event ->
+        val n = event.pointerCount
+        val ids = IntArray(n) { event.getPointerId(it) }
+        val xs = FloatArray(n) { event.getX(it) }
+        val ys = FloatArray(n) { event.getY(it) }
+        session.touchPointers(event.downTime, event.eventTime, event.action, ids, xs, ys)
+        true
     })
+}
+
+/**
+ * A launched navigation app's display as its dashboard card shows it: the same virtual display as
+ * its full-screen view ([NavLaunch]), attached to this card's surface. Leaving the card only
+ * detaches the surface; the runtime releases the display when the app leaves the car screen.
+ *
+ * Like a hosted navigation card ([CarAppScreen] compact), the whole card opens the app full screen
+ * ([onOpen]) instead of going to the map: the map on the card isn't interactive.
+ */
+@Composable
+internal fun SharedAppSurface(nav: NavLaunch, runtime: CarRuntime, modifier: Modifier, onOpen: (() -> Unit)? = null) {
+    val model = nav.model
+    val session = nav.session
+    val number = remember(nav) { AtomicInteger() }
+    DisposableEffect(nav) {
+        number.set(model.show())
+        onDispose { session.surfaceGone(number.get()) }
+    }
+    val latestDpi by rememberUpdatedState(runtime.densityDpi)
+    val latestWakeMode by rememberUpdatedState(runtime.settings.standaloneWakeMode)
+    val latestKeyboard by rememberUpdatedState(!runtime.ui.drivingRestricted)
+    Box(modifier) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            // resumeAfterDrive: the app is already running on this display (its full
+                            // screen started it), so the card only gets the picture.
+                            session.surfaceAvailable(
+                                LaunchEvent.SurfaceAvailable(number.get(), resumeAfterDrive = true),
+                                Picture(Surface(st), w, h), latestDpi,
+                                start = { helper, picture ->
+                                    helper.keyboardInCar(latestKeyboard)
+                                    helper.wakeMode(latestWakeMode)
+                                    helper.start(picture.surface, picture.width, picture.height, latestDpi, nav.packageName, keepDisplayAwake = false)
+                                },
+                                onStarted = {},
+                            )
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            session.surfaceResized(Picture(Surface(st), w, h), latestDpi)
+                        }
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            model.send(LaunchEvent.SurfaceDestroyed)
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize().pointerInteropFilter { event ->
+                val n = event.pointerCount
+                val ids = IntArray(n) { event.getPointerId(it) }
+                val xs = FloatArray(n) { event.getX(it) }
+                val ys = FloatArray(n) { event.getY(it) }
+                session.touchPointers(event.downTime, event.eventTime, event.action, ids, xs, ys)
+                true
+            },
+        )
+        when (model.phase) {
+            LaunchPhase.STARTING -> Placeholder(stringResource(R.string.standalone_starting), loading = true)
+            LaunchPhase.DIED, LaunchPhase.FAILED, LaunchPhase.STARTED -> Unit
+        }
+        if (onOpen != null) Box(Modifier.fillMaxSize().carClickable(RectangleShape, onClick = onOpen))
+        // The card's picture blanks when the app leaves the shared display: offer to bring it back
+        // (on top of the card's open-full-screen tap).
+        BringBackOverlay(session, model.started, Modifier.fillMaxSize()) { helper, picture ->
+            helper.keyboardInCar(latestKeyboard)
+            helper.wakeMode(latestWakeMode)
+            helper.start(picture.surface, picture.width, picture.height, latestDpi, nav.packageName, keepDisplayAwake = false)
+        }
+    }
+}
+
+/**
+ * A "Bring it back" button over a launched navigation app's blank picture: its task left the car
+ * display (a tap on the phone moved it away, or it died there). [start] asks for it again, moving a
+ * live task back or starting it fresh. The helper is asked every couple of seconds whether the app
+ * still has a task on its display: a display with none draws nothing, which is what shows as blank.
+ */
+@Composable
+private fun BringBackOverlay(
+    session: LaunchSession,
+    started: Boolean,
+    modifier: Modifier = Modifier,
+    start: (LaunchHelper, Picture) -> Int,
+) {
+    var gone by remember { mutableStateOf(false) }
+    LaunchedEffect(started) {
+        if (!started) {
+            gone = false
+            return@LaunchedEffect
+        }
+        var misses = 0
+        while (isActive) {
+            delay(2_000)
+            val present = withContext(Dispatchers.IO) { session.hasTask() }
+            misses = if (present) 0 else misses + 1
+            // Two misses in a row: not a moment's gap while the display is being made.
+            gone = misses >= 2
+        }
+    }
+    if (!gone) return
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Button(onClick = {
+            gone = false
+            session.reentry(start = start)
+        }) { Text(stringResource(R.string.standalone_bring_back)) }
+    }
 }

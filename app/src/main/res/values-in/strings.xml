@@ -608,8 +608,6 @@
     <string name="standalone_section_warning">Ini bukan aplikasi Android Auto: AARE menampilkan layar ponsel normalnya, secara default hanya saat parkir, dan memerlukan root atau Shizuku. Gunakan dengan risiko sendiri.</string>
     <string name="standalone_toggle_title">Jalankan aplikasi ponsel di layar mobil</string>
     <string name="standalone_toggle_subtitle">Pilih aplikasi di bawah, dan untuk masing-masing, apa yang boleh dilakukan saat berkendara.</string>
-    <string name="standalone_keep_awake_title">Mode tanpa tidur untuk aplikasi mandiri</string>
-    <string name="standalone_keep_awake_subtitle">Menjaga layar fisik ponsel tetap menyala saat aplikasi terbuka. Pada ponsel Android 17 yang terpengaruh, layar virtual berhenti saat layar ponsel mati. Memakai lebih banyak baterai.</string>
     <string name="standalone_need_root">Memerlukan root atau Shizuku. Siapkan salah satunya di pengaturan Audio, lalu kembali.</string>
     <string name="standalone_not_native">Bukan aplikasi Android Auto · hanya saat parkir</string>
     <string name="standalone_starting">Memulai…</string>

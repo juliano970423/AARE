@@ -46,11 +46,23 @@ private val SPLIT_SECONDARY_KINDS = setOf(
 fun canOpenBeside(kind: CarAppKind): Boolean = kind in SPLIT_SECONDARY_KINDS
 
 /**
+ * Whether [app] may be opened in the second pane: like [canOpenBeside], plus a launched phone
+ * navigation app. One virtual display shows in one place at a time, but an app is never in both
+ * panes ([openInPanes]), so sharing a pane is safe; any other launched app stays out.
+ */
+fun canOpenBeside(app: CarAppEntry): Boolean =
+    canOpenBeside(app.kind) || (app.kind == CarAppKind.STANDALONE && app.isNavigation)
+
+/**
  * Whether the second pane shows its own close button over [kind]. Not over a hosted car app, whose
  * own buttons are in that corner: the divider dragged to the edge and the home button close its pane.
  */
 fun hasCloseButton(kind: CarAppKind): Boolean =
     kind != CarAppKind.NAVIGATION && kind != CarAppKind.TEMPLATED && kind != CarAppKind.ASSISTANT
+
+/** Whether the second pane shows its own close button over [app]: a navigation app, hosted or
+ * launched, is like [CarAppKind.NAVIGATION] (its own buttons are in that corner). */
+fun hasCloseButton(app: CarAppEntry): Boolean = hasCloseButton(app.kind) && !app.isNavigationLike()
 
 /** True inside a split pane, whose size changes as the divider moves. */
 val LocalInSplitPane = staticCompositionLocalOf { false }

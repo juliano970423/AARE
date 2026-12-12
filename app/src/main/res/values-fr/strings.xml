@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Ce ne sont pas des apps Android Auto : AARE affiche leur écran de téléphone normal, par défaut uniquement à l\'arrêt, et nécessite root ou Shizuku. Utilisation à vos risques et périls.</string>
     <string name="standalone_toggle_title">Lancer des apps du téléphone sur l\'écran de la voiture</string>
     <string name="standalone_toggle_subtitle">Choisissez les apps ci-dessous et, pour chacune, ce qu\'elle peut faire pendant la conduite.</string>
-    <string name="standalone_keep_awake_title">Mode sans veille pour les applications autonomes</string>
-    <string name="standalone_keep_awake_subtitle">Maintient l\'écran physique du téléphone allumé pendant qu\'une application est ouverte. Sur les téléphones Android 17 concernés, les écrans virtuels s\'arrêtent quand l\'écran du téléphone est éteint. Consomme plus de batterie.</string>
     <string name="standalone_need_root">Nécessite root ou Shizuku. Configurez l\'un des deux dans Audio voiture, puis revenez ici.</string>
     <string name="standalone_not_native">Pas une app Android Auto · usage à l\'arrêt</string>
     <string name="standalone_starting">Démarrage…</string>

@@ -26,6 +26,8 @@ interface LaunchHelper {
     fun touch(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float, pointerId: Int)
     /** A multi-pointer touch (a map pinched): [pointerIds], [xs] and [ys] list the pointers in the event. */
     fun touchPointers(downTime: Long, eventTime: Long, action: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray)
+    /** Whether [pkg] still has its task on the display [start] made (blocking: call off the main thread). */
+    fun hasTask(pkg: String): Boolean
     fun key(eventTime: Long, action: Int, keyCode: Int)
     fun view(uri: String, pkg: String): Boolean
     /** Gives up a [connect] that waits, which returns false now, as those after it do. A bound helper stays. Does not block. */
@@ -82,6 +84,9 @@ internal class LaunchSession(
 
     /** Whether a helper is bound now, and not being let go: calls made without one do nothing. */
     val connected: Boolean get() = !released && !lettingGo && helper.connected
+
+    /** Whether the app still has its task on this display (blocking: a helper call, so off the main thread). */
+    fun hasTask(): Boolean = connected && helper.hasTask(packageName)
 
     /** The helper died while bound. Any thread. */
     fun helperDied() = main.execute { if (!released) onHelperDied() }

@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Ezek nem Android Auto alkalmazások: az AARE a szokásos telefonos képernyőjüket jeleníti meg, alapértelmezés szerint csak álló autóban, és root vagy Shizuku szükséges hozzá. Használata saját felelősségre.</string>
     <string name="standalone_toggle_title">Telefonos alkalmazások indítása az autó képernyőjén</string>
     <string name="standalone_toggle_subtitle">Válaszd ki az alkalmazásokat lent, és mindegyiknél, mit tehet vezetés közben.</string>
-    <string name="standalone_keep_awake_title">Nincs alvás mód az önálló alkalmazásokhoz</string>
-    <string name="standalone_keep_awake_subtitle">Ébren tartja a telefon tényleges képernyőjét, amíg egy alkalmazás meg van nyitva. Az érintett Android 17-es telefonokon a virtuális kijelzők leállnak, amikor a telefon képernyője kikapcsol. Több akkumulátort használ.</string>
     <string name="standalone_need_root">Root vagy Shizuku szükséges. Állítsd be az egyiket az Autó hangja lapon, majd gyere vissza.</string>
     <string name="standalone_not_native">Nem Android Auto alkalmazás · használat álló autóban</string>
     <string name="standalone_starting">Indítás…</string>

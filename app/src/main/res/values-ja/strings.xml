@@ -634,8 +634,6 @@
     <string name="standalone_section_warning">これらはAndroid Autoのアプリではありません。AAREは通常のスマートフォン画面を、既定では駐車中のみ表示し、rootまたはShizukuが必要です。自己責任でご利用ください。</string>
     <string name="standalone_toggle_title">スマートフォンのアプリを車の画面で起動</string>
     <string name="standalone_toggle_subtitle">下でアプリを選び、アプリごとに運転中にできることを設定します。</string>
-    <string name="standalone_keep_awake_title">単独アプリのスリープ防止モード</string>
-    <string name="standalone_keep_awake_subtitle">アプリを開いている間、スマートフォンの実際の画面をスリープさせません。影響を受けるAndroid 17のスマートフォンでは、スマートフォンの画面がオフになると仮想ディスプレイが停止します。バッテリーの消費が増えます。</string>
     <string name="standalone_need_root">rootまたはShizukuが必要です。オーディオ設定でどちらかを設定してから、戻ってください。</string>
     <string name="standalone_not_native">Android Autoアプリではありません · 駐車中に使用</string>
     <string name="standalone_starting">起動中…</string>

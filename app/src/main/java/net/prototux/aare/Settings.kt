@@ -523,10 +523,28 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("standalone_apps", false)
         set(v) = prefs.edit { putBoolean("standalone_apps", v) }
 
-    /** Keep standalone apps active when Android links their display to the phone display. */
-    var standaloneKeepScreenAwake: Boolean
-        get() = prefs.getBoolean("standalone_keep_screen_awake", false)
-        set(v) = prefs.edit { putBoolean("standalone_keep_screen_awake", v) }
+    /**
+     * How a launched app's display is kept awake ([STANDALONE_WAKE_PHONE], [STANDALONE_WAKE_VIRTUAL],
+     * [STANDALONE_WAKE_PHYSICAL]). The default holds only the virtual display awake, so the phone's
+     * own screen can be off while the car screen keeps drawing. The old boolean ("keep the phone
+     * screen awake") still maps to [STANDALONE_WAKE_PHYSICAL] until the user picks a mode.
+     */
+    var standaloneWakeMode: Int
+        get() = prefs.getInt(
+            "standalone_wake_mode",
+            if (prefs.getBoolean("standalone_keep_screen_awake", false)) STANDALONE_WAKE_PHYSICAL else STANDALONE_WAKE_VIRTUAL,
+        )
+        set(v) = prefs.edit { putInt("standalone_wake_mode", v) }
+
+    /**
+     * Open a navigating phone app on the car screen as soon as the car connects (see
+     * [standaloneWakeMode]): a navigation app ([isStandaloneNavigation]) already guiding on the
+     * phone goes full screen once per connection, while the driver is still on the dashboard.
+     * Otherwise it only takes the dashboard map slot, like a hosted navigation app.
+     */
+    var autoOpenNav: Boolean
+        get() = prefs.getBoolean("auto_open_nav", true)
+        set(v) = prefs.edit { putBoolean("auto_open_nav", v) }
 
     /**
      * Offer "Show video" on the car's media screen: the media app itself is launched on the car screen
@@ -926,6 +944,10 @@ class Settings(context: Context) {
         const val ASSISTANT_STOP_VOICE_BUTTON = "voice_button"
         const val ASSISTANT_STOP_RED_RESTART = "red_restart"
         const val ASSISTANT_STOP_RED_STOP = "red_stop"
+        /** [standaloneWakeMode]: no wake lock, virtual display only (the default), also the phone screen. */
+        const val STANDALONE_WAKE_PHONE = 0
+        const val STANDALONE_WAKE_VIRTUAL = 1
+        const val STANDALONE_WAKE_PHYSICAL = 2
         const val THEME_AUTO = "auto"
         const val THEME_DARK = "dark"
         const val THEME_LIGHT = "light"

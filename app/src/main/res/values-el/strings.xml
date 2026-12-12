@@ -634,8 +634,6 @@
     <string name="standalone_section_warning">Αυτές δεν είναι εφαρμογές Android Auto: το AARE εμφανίζει την κανονική τους οθόνη τηλεφώνου, από προεπιλογή μόνο σε στάθμευση, και απαιτεί root ή Shizuku. Χρήση με δική σας ευθύνη.</string>
     <string name="standalone_toggle_title">Εκκίνηση εφαρμογών τηλεφώνου στην οθόνη του αυτοκινήτου</string>
     <string name="standalone_toggle_subtitle">Επιλέξτε τις εφαρμογές παρακάτω και για την καθεμία τι επιτρέπεται να κάνει κατά την οδήγηση.</string>
-    <string name="standalone_keep_awake_title">Λειτουργία χωρίς αναστολή για αυτόνομες εφαρμογές</string>
-    <string name="standalone_keep_awake_subtitle">Κρατά ενεργή τη φυσική οθόνη του τηλεφώνου όσο είναι ανοιχτή μια εφαρμογή. Σε τηλέφωνα με Android 17 που επηρεάζονται, οι εικονικές οθόνες σταματούν όταν σβήσει η οθόνη του τηλεφώνου. Καταναλώνει περισσότερη μπαταρία.</string>
     <string name="standalone_need_root">Απαιτεί root ή Shizuku. Ρυθμίστε ένα στις ρυθμίσεις Ήχου και επιστρέψτε.</string>
     <string name="standalone_not_native">Όχι εφαρμογή Android Auto · χρήση σε στάθμευση</string>
     <string name="standalone_starting">Εκκίνηση…</string>

@@ -634,8 +634,6 @@
     <string name="standalone_section_warning">Bunlar Android Auto uygulamaları değildir: AARE normal telefon ekranlarını varsayılan olarak yalnızca park halindeyken gösterir ve root veya Shizuku gerekir. Sorumluluk size aittir.</string>
     <string name="standalone_toggle_title">Telefon uygulamalarını araç ekranında başlat</string>
     <string name="standalone_toggle_subtitle">Aşağıdan uygulamaları seçin ve her biri için sürüş sırasında ne yapabileceğini belirleyin.</string>
-    <string name="standalone_keep_awake_title">Bağımsız uygulamalar için uyku önleme modu</string>
-    <string name="standalone_keep_awake_subtitle">Bir uygulama açıkken telefonun fiziksel ekranını açık tutar. Etkilenen Android 17 telefonlarda telefon ekranı kapalıyken sanal ekranlar durur. Daha fazla pil kullanır.</string>
     <string name="standalone_need_root">Root veya Shizuku gerekir. Ses ayarlarında birini kurun, ardından geri dönün.</string>
     <string name="standalone_not_native">Android Auto uygulaması değil · park halinde kullanım</string>
     <string name="standalone_starting">Başlatılıyor…</string>

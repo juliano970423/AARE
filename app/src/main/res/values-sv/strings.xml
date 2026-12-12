@@ -492,8 +492,6 @@
     <string name="standalone_section_warning">Det här är inte Android Auto-appar: AARE visar deras vanliga telefonskärm, som standard bara när bilen är parkerad, och kräver root eller Shizuku. Använd på egen risk.</string>
     <string name="standalone_toggle_title">Starta telefonappar på bilskärmen</string>
     <string name="standalone_toggle_subtitle">Välj apparna nedan, och för var och en vad den får göra under körning.</string>
-    <string name="standalone_keep_awake_title">Vakenläge för fristående appar</string>
-    <string name="standalone_keep_awake_subtitle">Håller telefonens fysiska skärm vaken medan en app är öppen. På berörda Android 17-telefoner slutar virtuella skärmar fungera när telefonens skärm är av. Använder mer batteri.</string>
     <string name="standalone_need_root">Kräver root eller Shizuku. Ställ in en av dem på sidan Billjud och kom sedan tillbaka.</string>
     <string name="standalone_not_native">Inte en Android Auto-app · användning vid parkering</string>
     <string name="standalone_starting">Startar…</string>

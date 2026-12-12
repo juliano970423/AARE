@@ -292,7 +292,7 @@ private fun SplitPane(
                     .onTouched { actions.focusPane(CarPane.SECONDARY) },
             ) {
                 CompositionLocalProvider(LocalInSplitPane provides true) { appContent(secondary, Modifier.fillMaxSize()) }
-                if (hasCloseButton(secondary.kind)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                if (hasCloseButton(secondary)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
                     RoundIcon(Icons.Rounded.Close, stringResource(R.string.car_split_close), filled = false) { actions.closeSplit() }
                 }
             }
@@ -379,7 +379,7 @@ private fun RailContent(state: CarUiState, actions: CarActions, horizontal: Bool
     // launcher) because it's the one place reachable without leaving the app that's already open.
     fun beside(app: CarAppEntry?): (() -> Unit)? {
         val primaryId = (state.screen as? CarScreen.App)?.appId
-        if (app == null || primaryId == null || app.id == primaryId || !state.splitScreenSetting || !canOpenBeside(app.kind)) return null
+        if (app == null || primaryId == null || app.id == primaryId || !state.splitScreenSetting || !canOpenBeside(app)) return null
         return { actions.openBeside(app) }
     }
     // Like Android Auto's taskbar: the apps used last, besides the fixed ones (one on a side rail, for height).
@@ -892,8 +892,6 @@ private fun NavCard(state: CarUiState, actions: CarActions, navMap: @Composable 
     Card(modifier) {
         if (guidance != null) {
             GuidanceCard(guidance)
-        } else if (nav != null && nav.kind == CarAppKind.STANDALONE) {
-            StandaloneNavCard(nav, actions)
         } else if (nav != null) {
             navMap(nav, Modifier.fillMaxSize())
         } else {
@@ -918,25 +916,8 @@ private fun NavCard(state: CarUiState, actions: CarActions, navMap: @Composable 
 }
 
 /**
- * A phone navigation app launched on the car screen has one virtual display, owned by its full-screen
- * view: a second one on the dashboard would restart the app (and its route) on every switch. The
- * card offers to open it instead; its directions show here once it posts them (see [GuidanceCard]).
+ * Directions from a navigation app running on the phone (Google Maps, Waze…), from its notification.
  */
-@Composable
-private fun StandaloneNavCard(nav: CarAppEntry, actions: CarActions) {
-    Column(Modifier.fillMaxSize().padding(cardPadding(28.dp)), verticalArrangement = Arrangement.Center) {
-        Icon(Icons.Rounded.Map, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
-        Spacer(Modifier.height(16.dp))
-        Text(stringResource(R.string.nav_dashboard_where_to), style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(8.dp))
-        Text(stringResource(R.string.nav_dashboard_standalone_hint, nav.label), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(20.dp))
-        AppChip(nav) { actions.openApp(nav) }
-    }
-}
-
-/** Directions from a navigation app running on the phone (Google Maps, Waze…), from its notification. */
 @Composable
 private fun GuidanceCard(g: PhoneGuidance) {
     Column(Modifier.fillMaxSize().padding(cardPadding(28.dp)), verticalArrangement = Arrangement.Center) {
@@ -995,7 +976,8 @@ fun AppIcon(app: CarAppEntry, sizeDp: Int) {
                     .border((sizeDp * 0.03f).dp, MaterialTheme.colorScheme.surface, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Smartphone, stringResource(R.string.standalone_not_native),
+                Icon(Icons.Rounded.Smartphone,
+                    stringResource(if (app.isNavigation) R.string.standalone_not_native_navigation else R.string.standalone_not_native),
                     tint = MaterialTheme.colorScheme.onTertiary, modifier = Modifier.size((sizeDp * 0.22f).dp))
             }
         }

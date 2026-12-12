@@ -3,7 +3,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -20,8 +19,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-      - name: Protocol, app and head unit tests, debug APK, desktop head unit
-        run: ./gradlew --no-daemon :aap:test :app:testDebugUnitTest :headunit:test :app:assembleDebug :headunit:installDist
+      - name: Protocol, app and head unit tests, debug APKs, desktop head unit
+        run: ./gradlew --no-daemon :aap:test :app:testDebugUnitTest :headunit:test :app:assembleDebug :xposed:assembleDebug :headunit:installDist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -32,3 +31,25 @@ jobs:
         with:
           name: aare-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: xposed-debug-apk
+          path: xposed/build/outputs/apk/debug/xposed-debug.apk
+      # A debuggable build costs real frame budget on the video path: also ship a release
+      # build (debug-signed, same certificate as the debug APK so it installs over it) for
+      # road testing. Unsigned without the release keystore, so align and sign it here.
+      - name: Release APK for road testing (debug-signed)
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner | sort -V | tail -n1)
+          ZIPALIGN=$(ls "$SDK"/build-tools/*/zipalign | sort -V | tail -n1)
+          UNSIGNED=app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ZIPALIGN" -f 4 "$UNSIGNED" /tmp/aare-release-aligned.apk
+          "$APKSIGNER" sign --ks ~/.android/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android \
+            --out app/build/outputs/apk/release/app-release-test.apk /tmp/aare-release-aligned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: aare-release-apk
+          path: app/build/outputs/apk/release/app-release-test.apk

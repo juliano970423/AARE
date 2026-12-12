@@ -1,6 +1,7 @@
 # Publishes a GitHub release when a version tag (v1.2.3) is pushed:
 #   - the Android app (aare-<version>.apk),
 #   - the Magisk module that installs it as a privileged app (aare-<version>-magisk.zip),
+#   - the optional Xposed host-shims module (aare-xposed-<version>.apk),
 #   - the desktop head unit (aare-headunit-<version>.zip),
 #   - SHA256SUMS.
 #
@@ -74,9 +75,15 @@ jobs:
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk "out/aare-$VERSION-debug.apk"
 
+      - name: Xposed module APK
+        run: |
+          ./gradlew --no-daemon :xposed:assembleDebug
+          mkdir -p out
+          cp xposed/build/outputs/apk/debug/xposed-debug.apk "out/aare-xposed-$VERSION.apk"
+
       - name: Magisk module and desktop head unit
         run: |
-          APK=$(ls out/aare-*.apk)
+          APK=$(ls out/aare-*.apk | grep -v xposed | head -n1)
           AARE_VERSION="$VERSION" tools/magisk/build-module.sh "$APK"
           cp build/aare-magisk.zip "out/aare-$VERSION-magisk.zip"
           ./gradlew --no-daemon :headunit:installDist
@@ -87,7 +94,7 @@ jobs:
           cd out
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-          APK=$(ls aare-*.apk)
+          APK=$(ls aare-*.apk | grep -v xposed | head -n1)
           SIGNED=$([ "$HAS_KEY" = true ] && echo "signed with AARE's release key" || echo "debug-signed")
           cat > ../notes.md <<NOTES
           ## Downloads
@@ -96,6 +103,7 @@ jobs:
           |---|---|
           | \`$APK\` | the Android app ($SIGNED): \`adb install -r $APK\` or open it on the phone |
           | \`aare-$VERSION-magisk.zip\` | rooted phones: installs AARE as a privileged app, for car audio like Android Auto |
+          | \`aare-xposed-$VERSION.apk\` | rooted phones with LSPosed/Vector: the optional AARE host shims module (not the app itself; see \`xposed/README.md\`) |
           | \`aare-headunit-$VERSION.zip\` | the desktop head unit, to try AARE without a car (needs Java 17+, ffmpeg and adb) |
           | \`SHA256SUMS\` | checksums |
 

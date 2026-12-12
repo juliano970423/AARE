@@ -191,13 +191,44 @@ class CarAppConnection(
         // from its service: a background activity start, which Android blocks. Since Android 14 the
         // host's binding can allow it, as long as the host itself is in the foreground.
         val allowActivityStarts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) Context.BIND_ALLOW_ACTIVITY_STARTS else 0
-        val ok = runCatching {
-            context.bindService(bindIntent, serviceConnection,
-                Context.BIND_AUTO_CREATE or Context.BIND_INCLUDE_CAPABILITIES or Context.BIND_IMPORTANT or allowActivityStarts)
-        }.getOrElse { log("bind failed", it); false }
+        val flags = Context.BIND_AUTO_CREATE or Context.BIND_INCLUDE_CAPABILITIES or Context.BIND_IMPORTANT or allowActivityStarts
+        val ok = bindService(bindIntent, flags)
+        if (!ok) {
+            // Keep the plain binding as a second try: a build that refuses one of the extra flags
+            // answers false without an exception, which is what some Pixel cars do (#App-cannot-open).
+            val plain = Context.BIND_AUTO_CREATE
+            if (flags != plain) DiagLog.add("car apps: ${info.packageName} refused the host binding flags, retrying plainly")
+            if (bindService(bindIntent, plain)) {
+                DiagLog.add("car apps: ${info.packageName} bound with the plain flags")
+                bound = true
+                return
+            }
+            DiagLog.add("car apps: ${info.packageName} bind refused: ${info.service.flattenToShortString()} flags=$flags${resolveNote(bindIntent)}")
+        }
         bound = ok
         if (!ok) fail(context.getString(R.string.carapp_error_start, info.label), "its service couldn't be bound")
     }
+
+    /** Binds [intent]; false when Android refuses it, with the exception (when it throws) in the connection log. */
+    private fun bindService(intent: Intent, flags: Int): Boolean = runCatching {
+        context.bindService(intent, serviceConnection, flags)
+    }.getOrElse {
+        DiagLog.add("car apps: ${info.packageName} bind threw: ${it.message ?: it}")
+        log("bind failed", it)
+        false
+    }
+
+    /**
+     * The service [intent] names, as the package manager sees it, for a refused binding: whether it
+     * resolves at all and whether its component is enabled. Empty when it resolves.
+     */
+    private fun resolveNote(intent: Intent): String = runCatching {
+        val r = context.packageManager.resolveService(intent, PackageManager.MATCH_DISABLED_COMPONENTS)
+            ?: return " resolve=none"
+        val s = r.serviceInfo ?: return " resolve=no-service-info"
+        " resolve=${s.name} enabled=${s.enabled}"
+    }.getOrDefault("")
+
 
     /** On screen (map on the dashboard counts) or not: drives the app's Screen lifecycle. */
     fun setVisible(v: Boolean) {

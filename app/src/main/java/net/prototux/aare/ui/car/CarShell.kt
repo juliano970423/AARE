@@ -976,7 +976,8 @@ fun AppIcon(app: CarAppEntry, sizeDp: Int) {
                     .border((sizeDp * 0.03f).dp, MaterialTheme.colorScheme.surface, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Smartphone, stringResource(R.string.standalone_not_native),
+                Icon(Icons.Rounded.Smartphone,
+                    stringResource(if (app.isNavigation) R.string.standalone_not_native_navigation else R.string.standalone_not_native),
                     tint = MaterialTheme.colorScheme.onTertiary, modifier = Modifier.size((sizeDp * 0.22f).dp))
             }
         }

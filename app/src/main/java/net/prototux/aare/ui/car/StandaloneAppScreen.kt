@@ -176,9 +176,10 @@ internal fun StandaloneAppScreen(
                     // are the same display, and a restart would end the route.
                     resumeAfterDrive = nav != null || resumeAfterDrive, audioOnly = audioOnly)
             }
-            // A quiet reminder that this isn't an Android Auto app.
+            // A quiet reminder that this isn't an Android Auto app. A navigation app runs while
+            // driving too, so it doesn't say "parked use".
             Text(
-                stringResource(R.string.standalone_not_native),
+                stringResource(if (nav != null) R.string.standalone_not_native_navigation else R.string.standalone_not_native),
                 style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()

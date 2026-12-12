@@ -821,6 +821,7 @@
     <string name="standalone_auto_open_subtitle">When the car connects while a navigation app is guiding on the phone, open it full screen. Otherwise it only takes the dashboard map slot.</string>
     <string name="standalone_need_root">Needs root or Shizuku. Set one up in Audio settings, then come back.</string>
     <string name="standalone_not_native">Not an Android Auto app · parked use</string>
+    <string name="standalone_not_native_navigation">Not an Android Auto app · navigation</string>
     <string name="standalone_starting">Starting…</string>
     <string name="standalone_bring_back">Bring it back</string>
     <string name="standalone_failed_no_helper">%1$s can\'t start: no root or Shizuku</string>

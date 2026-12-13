@@ -323,6 +323,16 @@ class VehicleOverridesTest {
         assertEquals(true, VehicleOverrides.effective(null, QuirkSettings(startVideoOnFocus = QuirkChoice.ON))?.startVideoOnFocus)
     }
 
+    @Test fun focusOnAppKeyFromARuleOrTheSetting() {
+        val rule = VehicleOverrides.parse("""{"rules":[{"match":{"make":"Ford"},"apply":{"focusOnAppKey":true}}]}""").single().override
+        assertEquals(true, rule.focusOnAppKey)
+        assertEquals(true, VehicleOverrides.effective(rule, QuirkSettings())?.focusOnAppKey)
+        assertEquals(false, VehicleOverrides.effective(rule, QuirkSettings(focusOnAppKey = QuirkChoice.OFF))?.focusOnAppKey)
+        assertEquals(true, VehicleOverrides.effective(null, QuirkSettings(focusOnAppKey = QuirkChoice.ON))?.focusOnAppKey)
+        assertEquals(null, VehicleOverrides.effective(null, QuirkSettings())?.focusOnAppKey)
+        assertEquals("a user rule's value wins", false, VehicleOverride(focusOnAppKey = false).over(rule).focusOnAppKey)
+    }
+
     @Test fun builtInRuleStartsMazdaConnectVideoOnFocus() {
         val cx5 = HeadUnitIdentity("Mazda", "452482d33db62d7a4ef02603b518ea0a",
             "Mazda 452482d33db62d7a4ef02603b518ea0a Visteon Connectivity Master Unit",
@@ -438,9 +448,9 @@ class VehicleOverridesTest {
     /** A car's page choices are stored by name: every one comes back, and a new page starts all Automatic. */
     @Test fun quirkChoicesRoundTripByName() {
         val q = QuirkSettings(pixelAspect = QuirkChoice.ON, wireless = QuirkChoice.OFF, micSetup = QuirkChoice.OFF, askAgainWhenRefused = QuirkChoice.ON,
-            startVideoOnFocus = QuirkChoice.ON)
+            startVideoOnFocus = QuirkChoice.ON, focusOnAppKey = QuirkChoice.ON)
         val stored = q.byName().mapValues { it.value.pref }
-        assertEquals(15, stored.size)
+        assertEquals(16, stored.size)
         assertEquals(q, QuirkSettings.of({ QuirkChoice.of(stored[it]) }))
         assertEquals(QuirkSettings(), QuirkSettings.of({ QuirkChoice.of(null) }))
         // The time to ask for the projection is a number, stored apart.

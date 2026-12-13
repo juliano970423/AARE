@@ -3,53 +3,73 @@
 **Car:** 2017 Ford Kuga TDCi, SYNC 3 (Panasonic, head unit model `SYNC 3.0`, protocol 1.3), USB.
 **Phone:** Pixel 9, Android 17, AARE release build.
 
-**Status:** observed, not fixed yet. Deferred: it matters less than the projected-app issues.
+**Status:** fixed behind the per-car `focusOnAppKey` quirk (off by default). Reported on this one
+unit; other SYNC 3 cars work without it (a 2018 EcoSport on 3.4, a 2022 Mustang), so nothing sets it
+built in. Awaiting a test on the car.
 
 ## What happens
 
 1. Plug in: AARE connects, projects to the car (`car: SYNC Ford Kuga 2018`, 800x480, H.264).
-2. Press AARE's **Exit to car** (the app list entry): AARE asks the head unit for native focus.
-3. The head unit answers `NATIVE` and shows its own UI; AARE suspends the encoder, keeps the session.
-4. Press **Android Auto** on the SYNC 3 home screen: the car shows no reaction; AARE does not
-   come back. A replug is needed.
+2. Press AARE's **Exit to car** (the app list entry), or hold **Home**: AARE asks the head unit
+   for native focus.
+3. The head unit answers `NATIVE` and shows its own UI; AARE suspends the encoder and stops the
+   video stream, but the session stays up (`stopped, no focus`) and keys keep arriving.
+4. Press **Android Auto** on the SYNC 3 screen, or press **DISC** a second time, or press **Map**:
+   the car sends a key, AARE acts on it on the phone, but never asks for the projection back, so the
+   car screen stays on SYNC's own UI. A replug used to be the only way back.
 
-## The log (connection log, on the phone)
+## The car's buttons, as they reach AARE
+
+From the connection log of a 12/12 session:
 
 ```
-14:15:41  asking the car for its own screen
-14:15:41  video focus: car answers NATIVE
-14:15:41  video focus: native
-14:16:51  car key KEYCODE_HOME     (×5, the driver getting back to the car's home)
-14:16:56  car key 65537
-14:17:02  disconnected: read failed
-14:17:12  USB: head unit not back after 10020 ms
+23:39:34  asking the car for its own screen
+23:39:34  video focus: car answers NATIVE
+23:39:34  tx video STOP
+23:39:35  car key KEYCODE_HOME      (DISC, screen back on)
+23:39:36  car key KEYCODE_HOME
+23:39:48  car key KEYCODE_HOME      (Android Auto)
+23:39:50  car key 65538             (Map)
 ```
 
-After `14:17:12` there is no `connecting usb` line at all, even when Android Auto is pressed again:
-AARE is never woken for a new session.
+`65538` is the protocol's `KEYCODE_NAVIGATION` (`KeyCode.proto`); `65537` is `KEYCODE_MEDIA`,
+`65539` `KEYCODE_RADIO` and `65540` `KEYCODE_TEL`. AARE already routes them (media app, nav app,
+back to the car's own source, phone app). The missing part was only the screen: the keys arrived
+while the car had the projection stopped, so nothing they did could be seen.
 
-## What it means
+## Why AARE did nothing
 
-- The session does not stay up on this car: SYNC 3 closes the AAP link when it returns to its own UI
-  (`read failed`), rather than only taking native focus.
-- AARE's USB reattach path (`UsbReattach`) looks for the accessory for 10 s and then gives up
-  (`GIVE_UP_MS = 10_000`); after that nothing re-arms if the head unit re-enters Android Auto on the
-  same physical link without a fresh `USB_ACCESSORY_ATTACHED`.
-- Whether SYNC 3 re-attaches the accessory (and Android delivers `USB_ACCESSORY_ATTACHED` to
-  `UsbAccessoryActivity`) is unknown: neither path logs anything today. Windows/DHU sessions are
-  unaffected (their session stays up; the current "stopped, no focus" reports in logcat are the DHU,
-  not the car).
+- `CarSession.onKey` acted on the keys as on the car screen's own buttons, whatever the focus: Home
+  went to the dashboard, Map opened the navigation app, both behind SYNC's own UI.
+- `exitToCar()` stops `startFocusAsk` and its retry, and SYNC 3 never sends a focus request of its
+  own when Android Auto is chosen: its entry sends `KEYCODE_HOME` and expects the phone to take the
+  screen. So after step 3 nothing ever asked for the projection back.
 
-## Next steps (when picked up)
+## Fix
 
-1. Add diagnostics: log every `USB_ACCESSORY_ATTACHED` the app receives (accessory identity,
-   permission, whether the extra parsed), and the `present/permitted` transitions in
-   `ProjectionService.awaitUsbHeadUnit`, plus what `usb.accessoryList` still lists on give-up.
-2. Reproduce on the car with that build: plug in → Exit to car → HOME presses → press Android Auto →
-   copy the connection log.
-3. Fix depends on what the log shows:
-   - attach arrives but no session → fix `UsbAccessoryActivity`/permission/`openUsb` (the second
-     attach is silently dropped today when the extra or the permission is missing);
-   - no attach at all → keep the accessory open after the AAP session ends (wait for the head unit's
-     next version request on the same fd) instead of closing it and giving up after 10 s.
-4. Cover the chosen path with a unit test (the `UsbReattach` step function is already pure).
+`CarSession.onKey`: with the car's `focusOnAppKey` quirk on, while the car shows its own screen
+(`VideoChannel.focused == false`), a key that opens a phone screen (Home, and the Media/Navigation/
+Phone keys; `opensCarScreen`) first asks the car for the projection (`requestProjectedFocus`), at
+most once a second, then does what it always did. The Radio key stays "the car's own source" and
+never takes the screen. A Home hold that exits to the car doesn't ask on its up
+(`LongPressKey.held`), so the exit stays put.
+
+It is a per-car quirk because only this unit is known to need it, and on a car that forwards its own
+UI's keys it would take the screen back when the driver didn't ask. Turn it on for the car in
+*Advanced > Car quirks* ("App keys bring the screen back"), or in `vehicles.json` with
+`{"focusOnAppKey": true}`. No built-in rule sets it.
+
+The log line is `video focus: KEYCODE_HOME, asking the car for its screen` (or the numeric code for
+the car's own keys).
+
+The existing `focusOnMediaKey` quirk (Mazda 6, #477) shares the same ask, so the media key can
+never ask twice.
+
+## How to check on the car
+
+0. Connect once, then *Advanced > Car quirks >* this car *> App keys bring the screen back > On*.
+1. Plug in, project, press **Exit to car**.
+2. Press **Android Auto** (or **DISC** again, or **Map**): AARE's screen should come back, and the
+   log should show the ask.
+3. Map should land on the navigation app, Media on the media app.
+4. Hold **Home** to exit again, and check the hold itself doesn't bounce back to AARE.

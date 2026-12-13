@@ -2072,3 +2072,19 @@ for the knob's focus to land on, so a car driven by a knob could not use them. O
   focus or the pane cancels any touch still down.
 - Not driven in a car yet: built against the head unit's input reports, not tried on a car whose
   knob tilts.
+
+## Car keys bring the screen back only for a car that asks for it
+
+While the car shows its own screen (it answered native, e.g. "Exit to car"), its Home, Media,
+Navigation and Phone keys used to act on the phone behind the car's UI; SYNC 3's Android Auto
+entry sends only `KEYCODE_HOME`, so choosing it did nothing. `CarSession.onKey` can now ask the
+head unit for projected focus (`requestProjectedFocus`, at most once a second) before acting on
+those keys, and a Home hold that exits to the car doesn't ask on its up (`LongPressKey.held`), so
+the exit stays put.
+
+It is a per-car quirk, `focusOnAppKey`, off by default (vehicles.json, and a switch under Car
+quirks). Only the 2018 Kuga in the report is known to need it: other SYNC 3 units (a 2018 EcoSport
+on 3.4, a 2022 Mustang) work without it, and on a car that forwards its own UI's keys it would take
+the screen back when the driver didn't ask. **No built-in rule sets it**; a `make: SYNC` or SYNC 3
+rule waits for a second car with the same log. `focusOnMediaKey` (#477) stays as it is: it asks
+even while the car claims projection, which is a different case.

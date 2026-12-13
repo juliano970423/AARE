@@ -22,8 +22,9 @@ Some quirks also have a switch per car in *Advanced > Car quirks*, for the head 
 last: pixel aspect correction, the video resolution limit, single-channel navigation voice, the
 Wi-Fi start silences, music during navigation prompts (GAIN_TRANSIENT answering a prompt's
 request), pausing it on guidance-only, wireless with this car (Allow, or Block: never wirelessly
-to this car, other cars unchanged), forcing electric, the "Exit to car" entry and the microphone
-SETUP message. Automatic there keeps what the rules below resolve for the car (as if the page
+to this car, other cars unchanged), forcing electric, the "Exit to car" entry, the microphone
+SETUP message, and whether the car's app keys bring the screen back. Automatic there keeps what
+the rules below resolve for the car (as if the page
 didn't exist); On/Off force it for that car regardless of any rule. The choices are kept with the
 head unit's identity (by the Bluetooth address it announces), so *Forget* on the car or on its
 certificate clears them too.
@@ -101,6 +102,7 @@ For example, a rule for every Ford head unit by Harman older than protocol 1.4:
 | `videoHeadersOnce` | true/false | Send the video's SPS/PPS only in the codec config, not again before every key frame (default: false). Try it on a car that plays the sound and acks every frame but shows no picture. |
 | `startVideoOnFocus` | true/false | Send the video's START only once the car gives the projection focus, not as soon as it sends its video Config (default: false). If the car never answers the focus request, even asked again, the video starts anyway after the last retry, and starts afresh if the car's focus comes later. Try it on a car that acks every frame but keeps its own screen, and where picking the phone in its menu does nothing. Built in for Mazda Connect (Visteon Connectivity Master Unit). |
 | `focusOnMediaKey` | true/false | The car's media key (65537) also asks the car for its screen, besides opening the media app (default: false). For a car whose menu entry for the phone sends only this key while it keeps its own screen up. |
+| `focusOnAppKey` | true/false | The car's Home, Media, Navigation and Phone keys also ask the car for its screen while it shows its own, besides acting on the phone (default: false). For a car whose Android Auto entry sends only HOME and waits for the phone to take the screen (some SYNC 3 units). Also on the Car quirks page. |
 | `sensorChannelFirst` | true/false | Open the sensor channel first and the other channels once the car has answered it, or after 1 s (default: false, all at once). |
 
 Services are named as the connection log writes them after `services:`: `video`, `mic`,

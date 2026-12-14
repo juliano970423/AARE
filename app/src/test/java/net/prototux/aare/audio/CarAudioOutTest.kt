@@ -54,6 +54,13 @@ class CarAudioOutTest {
         val sent: List<Int> get() = synchronized(events) { events.mapNotNull { it.toIntOrNull() } }
         override val ackless = false
         override val dropsOverflow = false
+        override val unpacedByWindow = false
+        override val windowCapMs = 0
+        override val outstanding = 0
+        override val rawAcks = 0
+        override val rawAckCountSum = 0L
+        override val rawAckTimesSum = 0L
+        override val rawAckDisagreements = 0L
         override val underflows = 0
         override val droppedChunks = 0L
         override val streamSent = 0

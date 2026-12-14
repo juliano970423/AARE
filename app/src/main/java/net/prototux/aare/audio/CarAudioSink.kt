@@ -22,6 +22,14 @@ interface CarAudioSink {
     // For the connection log.
     val ackless: Boolean
     val dropsOverflow: Boolean
+    /** The stream stopped pacing on the car's acks (see AudioChannel.windowCapChunks). */
+    val unpacedByWindow: Boolean
+    val windowCapMs: Int
+    val outstanding: Int
+    val rawAcks: Int
+    val rawAckCountSum: Long
+    val rawAckTimesSum: Long
+    val rawAckDisagreements: Long
     val underflows: Int
     val droppedChunks: Long
     val streamSent: Int
@@ -41,6 +49,13 @@ class AudioChannelSink(private val channel: AudioChannel) : CarAudioSink {
     override fun sendPcm(buf: ByteArray, offset: Int, length: Int, timestampUs: Long) = channel.sendPcm(buf, offset, length, timestampUs)
     override val ackless get() = channel.ackless
     override val dropsOverflow get() = channel.dropsOverflow
+    override val unpacedByWindow get() = channel.unpacedByWindow
+    override val windowCapMs get() = channel.windowCapMs
+    override val outstanding get() = channel.outstanding
+    override val rawAcks get() = channel.rawAcks
+    override val rawAckCountSum get() = channel.rawAckCountSum
+    override val rawAckTimesSum get() = channel.rawAckTimesSum
+    override val rawAckDisagreements get() = channel.rawAckDisagreements
     override val underflows get() = channel.underflows
     override val droppedChunks get() = channel.droppedChunks
     override val streamSent get() = channel.streamSent

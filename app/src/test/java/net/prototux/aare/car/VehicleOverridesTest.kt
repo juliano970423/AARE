@@ -71,6 +71,9 @@ class VehicleOverridesTest {
         val again = VehicleOverrides.parse("""{"rules":[{"match":{"make":"VW"},"apply":{"pairAgainWhenRunning":true}}]}""").single().override
         assertEquals(true, again.pairAgainWhenRunning)
         assertEquals(null, VehicleOverrides.parse("""{"rules":[{"match":{"make":"VW"},"apply":{}}]}""").single().override.sensorChannelFirst)
+        val window = VehicleOverrides.parse("""{"rules":[{"match":{"make":"Ford"},"apply":{"audioWindowMs":1000}}]}""").single().override
+        assertEquals(1000, window.audioWindowMs)
+        assertEquals(null, VehicleOverrides.parse("""{"rules":[{"match":{"make":"Ford"},"apply":{}}]}""").single().override.audioWindowMs)
     }
 
     @Test fun aMalformedRuleIsSkipped() =

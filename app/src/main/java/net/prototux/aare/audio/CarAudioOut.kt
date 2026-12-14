@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import aap_protobuf.service.media.sink.message.AudioStreamTypeOuterClass.AudioStreamType
 import net.prototux.aare.DiagLog
+import net.prototux.aare.aap.channels.AudioChannel
 import kotlin.math.abs
 
 /**
@@ -141,6 +142,9 @@ class CarAudioOut(
         var lastSound = 0L
         playing = false
         var frames = 0L
+        // The connection log's stream line and the verbose log's periodic one (see report).
+        var lastReportMs = 0L
+        var lastDropLogMs = 0L
         // Timestamps on the video's clock (elapsedRealtime, see VideoEncoder),
         // rather than starting at 0 µs.
         val clockStartUs = nanoClock() / 1_000
@@ -180,7 +184,7 @@ class CarAudioOut(
                     focus.request(true)
                     playing = true
                 } else if (playing && now - lastSound > silenceMs) {
-                    noteDropped()
+                    noteDropped(now)
                     noteStream(now)
                     channel.stopPlayback()
                     focus.request(false)
@@ -190,12 +194,21 @@ class CarAudioOut(
                     if (!guidance) PcmTap.ring?.clear()
                 }
                 if (!playing) continue
+                if (now - lastReportMs >= REPORT_MS) {
+                    lastReportMs = now
+                    if (channel.started) report(now)
+                }
+                if (channel.droppedChunks > droppedLogged && now - lastDropLogMs >= DROP_LOG_MS) {
+                    lastDropLogMs = now
+                    noteDropped(now)
+                }
                 if (!channel.started) {
                     // Keep the sound until the car grants focus, then open the stream.
                     if (!focus.granted) { queue(ts); continue }
                     channel.startPlayback()
                     if (!channel.started) { queue(ts); continue }
                     startedAtMs = now; maxQueued = queued.size; focusDropped = 0; underflowsAtStart = channel.underflows
+                    lastReportMs = now; lastDropLogMs = now
                     // Silence ahead of the sound, stamped like the sound's start. Not
                     // more than the stream was quiet for (stoppedAtMs is 0 before the first one).
                     val silent = StartSilence.cap(startSilence, now - stoppedAtMs, 1000.0 / chunkMs)
@@ -216,6 +229,7 @@ class CarAudioOut(
                     // a starved media stream under the prompt, and the prompt crackles. When focus
                     // returns, the branch above opens a new stream with a fresh lead.
                     focusDropped += 1 + queued.size
+                    noteDropped(now)
                     noteStream(now)
                     channel.stopPlayback()
                     stoppedAtMs = now
@@ -248,7 +262,11 @@ class CarAudioOut(
         } catch (e: Exception) {
             Log.w(TAG, "audio capture stopped", e)
         } finally {
-            if (playing) { runCatching { noteStream(clock()); channel.stopPlayback() }; focus.request(false); stoppedAtMs = clock() }
+            if (playing) {
+                val end = clock()
+                runCatching { noteDropped(end); noteStream(end); channel.stopPlayback() }
+                focus.request(false); stoppedAtMs = clock()
+            }
             playing = false
             queued.clear()
             if (!guidance) PcmTap.close(this)
@@ -265,15 +283,32 @@ class CarAudioOut(
     /** One connection-log line per stream: how the car kept up with it. */
     private fun noteStream(now: Long) {
         if (!channel.started) return
+        val unpaced = if (channel.unpacedByWindow) ", sent unpaced after ${channel.windowCapMs} ms" else ""
+        val fields = if (channel.rawAckDisagreements > 0) ", ${channel.rawAckDisagreements} acks with a count different from their times" else ""
+        val focus = if (focusDropped > 0) ", $focusDropped chunks muted (no focus)" else ""
         DiagLog.add("car audio ($label): stream ${(now - startedAtMs) / 1000.0} s, sent ${channel.streamSent}, " +
-            "${channel.streamAcks} acks, window ${channel.maxUnacked}, longest ack wait ${channel.maxAckGapMs} ms, " +
-            "backlog max $maxQueued, car underflows ${channel.underflows - underflowsAtStart}" +
-            if (focusDropped > 0) ", $focusDropped chunks muted (no focus)" else "")
+            "${channel.streamAcks} acks, window ${channel.maxUnacked}, outstanding ${channel.outstanding} (${outstandingMs()} ms), " +
+            "longest ack wait ${channel.maxAckGapMs} ms, backlog max $maxQueued, car underflows ${channel.underflows - underflowsAtStart}" +
+            unpaced + fields + focus)
+    }
+
+    /**
+     * A verbose-log line every [REPORT_MS] while a stream runs: how the car keeps up, with the raw
+     * ack fields that tell a slow car from one that under-reports what it took.
+     */
+    private fun report(now: Long) {
+        val secs = (now - startedAtMs) / 1000.0
+        val rate = if (secs > 0) (channel.streamAcks / secs * 10).toInt() / 10.0 else 0.0
+        Log.i(TAG, "car audio ($label): ${secs} s, sent ${channel.streamSent}, acks ${channel.streamAcks} ($rate /s), " +
+            "outstanding ${channel.outstanding} (${outstandingMs()} ms), dropped ${channel.droppedChunks}, " +
+            "longest ack wait ${channel.maxAckGapMs} ms, unpaced=${channel.ackless}, " +
+            "ack fields ${channel.rawAcks}: counts ${channel.rawAckCountSum}, times ${channel.rawAckTimesSum}, differ ${channel.rawAckDisagreements}")
     }
 
     private var lastAckless = false
     private var droppedLogged = 0L
     private val label get() = channel.streamType.name.removePrefix("AUDIO_STREAM_").lowercase()
+    private fun outstandingMs() = (channel.outstanding * chunkMs).toLong()
 
     /** Connection-log line when the stream stops or resumes waiting for the car's acks. */
     private fun noteAckMode() {
@@ -282,16 +317,18 @@ class CarAudioOut(
         lastAckless = now
         DiagLog.add("car audio ($label): " + when {
             now && channel.dropsOverflow -> "the car drops what it can't take (protocol 5.0 and later), sending unpaced"
+            now && channel.unpacedByWindow -> "the car acknowledged too slowly: ${channel.windowCapMs} ms outstanding, sending unpaced"
             now -> "no acks from the car, sending unpaced"
             else -> "acks back, paced by the car again"
         })
     }
 
-    /** Connection-log line with the chunks dropped (car's window full) during the stream that just ended. */
-    private fun noteDropped() {
+    /** Connection-log line with the chunks dropped (car's window full), also as they happen. */
+    private fun noteDropped(now: Long) {
         val d = channel.droppedChunks - droppedLogged
         droppedLogged = channel.droppedChunks
-        if (d > 0) DiagLog.add("car audio ($label): $d chunks dropped (car's window full)")
+        if (d > 0) DiagLog.add("car audio ($label): $d chunks dropped (car's window full), " +
+            "${(now - startedAtMs) / 1000.0} s in, ${channel.outstanding} outstanding (${outstandingMs()} ms)")
     }
 
     fun stop() {
@@ -302,6 +339,10 @@ class CarAudioOut(
 
     companion object {
         private const val TAG = "AareAudioOut"
+        /** How often the verbose log says how a running stream keeps up. */
+        private const val REPORT_MS = 10_000L
+        /** The longest between connection-log lines about dropped chunks (a stuck window can drop many). */
+        private const val DROP_LOG_MS = 10_000L
         const val SILENCE_MS = 3_000L
         /**
          * For AARE's voice engine, which sends only finished prompts: the car's own sound comes back
@@ -338,7 +379,7 @@ class CarAudioOut(
          * otherwise (gearhead's CarAudioConfiguration sizing, via #163). AARE sent 20 ms chunks
          * (3840 bytes at 48 kHz stereo, 640 for 16 kHz prompts).
          */
-        fun chunkBytes(rate: Int, channels: Int): Int = (if (rate == 44_100 || rate == 48_000) 2048 else 1024) * channels * 2
+        fun chunkBytes(rate: Int, channels: Int): Int = AudioChannel.chunkBytes(rate, channels)
 
         /** Digital silence or noise floor (captures deliver zeros when nothing plays). */
         fun isSilent(b: ByteArray, off: Int, len: Int): Boolean {

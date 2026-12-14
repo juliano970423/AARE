@@ -54,6 +54,8 @@ class MediaStreamTest {
         dropOverflow: Boolean = false,
         /** The UI config reply's wait for a frame; the app's own unless a test needs room on a slow runner. */
         uiReplyWaitMs: Long = VideoChannel.UI_REPLY_WAIT_MS,
+        /** Stop pacing audio after this much outstanding (see AudioChannel); 0 as by default. */
+        audioWindowMs: Int = 0,
     ) {
         val hu: HeadUnitSimulator
         @Volatile var video: VideoChannel? = null
@@ -86,7 +88,7 @@ class MediaStreamTest {
                         response.channelsList.mapNotNull { s ->
                             when {
                                 s.hasMediaSinkService() && s.mediaSinkService.videoConfigsCount > 0 -> VideoChannel(s, Listener(), allowDropOverflow = dropOverflow, uiReplyWaitMs = uiReplyWaitMs).also { video = it }
-                                s.hasMediaSinkService() -> AudioChannel(s, allowDropOverflow = dropOverflow).also { audio += it }
+                                s.hasMediaSinkService() -> AudioChannel(s, allowDropOverflow = dropOverflow, audioWindowMs = audioWindowMs).also { audio += it }
                                 else -> null
                             }
                         }
@@ -242,6 +244,29 @@ class MediaStreamTest {
         repeat(40) { assertTrue(media.sendPcm(ByteArray(10 + 3840), 10, 3840, it * 20_000L)) }
         Thread.sleep(300)
         assertEquals(40, link.hu.audioChunks.get())
+    }
+
+    @Test
+    fun anAudioWindowCapStopsPacingInsteadOfDropping() {
+        // A car whose window is far bigger than its ack rate: after 100 ms outstanding the stream
+        // stops waiting for acks (Android Auto's ack-less audio mode) instead of filling the window
+        // for minutes and then dropping a burst. 48 kHz stereo: one message is 42.67 ms, so the cap is 3.
+        val link = Link(audioWindowMs = 100)
+        val media = link.startAudio("MEDIA")
+        link.hu.ackAudio = false
+        fun chunk(n: Int) = assertTrue("chunk ${n + 1}", media.sendPcm(ByteArray(10 + 3840), 10, 3840, n * 20_000L))
+        repeat(3) { chunk(it) } // 3 messages are the cap, still paced
+        assertFalse(media.unpacedByWindow)
+        chunk(3) // the fourth goes out unpaced
+        assertTrue("the cap stops waiting for acks", media.unpacedByWindow)
+        assertTrue(media.ackless)
+        repeat(20) { chunk(4 + it) }
+        assertEquals("nothing is dropped", 0L, media.droppedChunks)
+        // An ack later on doesn't turn pacing back on for this stream.
+        link.hu.ackAudio = true
+        chunk(30)
+        Thread.sleep(200)
+        assertTrue("still unpaced", media.ackless)
     }
 
     @Test

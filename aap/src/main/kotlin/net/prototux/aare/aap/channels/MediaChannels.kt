@@ -76,6 +76,28 @@ abstract class MediaSinkChannel(service: Service, name: String, private val code
     @Volatile private var lastAckNs = System.nanoTime()
     /** How long a head unit that has acked may go without one, window full, before we stop waiting (#82). */
     @Volatile var ackStallMs = ACK_STALL_MS
+    /**
+     * This stream's START ended the car's window, which is bigger than its ack rate can fill: the
+     * stream stopped pacing on acks for the rest of it (see [windowCapChunks]). A new START paces again.
+     */
+    @Volatile var unpacedByWindow = false
+        private set
+    /** DATA messages sent but not acked yet, for the connection log. */
+    val outstanding: Int get() = unacked.get()
+    /**
+     * This stream's raw acks for diagnostics: how many, the sum of their counts, the sum of their
+     * receive times, and how often a count and its receive times disagree. A head unit that sends
+     * both for a different number of messages is under-reporting what it took, and the window
+     * drifts even though every ack arrives.
+     */
+    @Volatile var rawAcks = 0
+        private set
+    @Volatile var rawAckCountSum = 0L
+        private set
+    @Volatile var rawAckTimesSum = 0L
+        private set
+    @Volatile var rawAckDisagreements = 0L
+        private set
     /** This stream (since START), for diagnostics: DATA messages sent, ack messages, longest wait for an ack with data in flight. */
     @Volatile var streamSent = 0
         private set
@@ -107,6 +129,13 @@ abstract class MediaSinkChannel(service: Service, name: String, private val code
                 // Acks on a drop overflow stream pace nothing: they are ignored.
                 if (dropsOverflow) return
                 val ack = Ack.parseFrom(msg.bodyBytes())
+                val count = if (ack.hasAck()) ack.ack else 0
+                val times = ack.receiveTimestampNsCount
+                rawAcks++
+                rawAckCountSum += count
+                rawAckTimesSum += times
+                if (count > 0 && times > 0 && count != times) rawAckDisagreements++
+                if (rawAcks <= 3 || rawAcks % 1000 == 0) session.log.d("$name ack: session=${ack.sessionId} count=$count times=$times")
                 val now = System.nanoTime()
                 if (!ackCounts(ack)) {
                     // Still the head unit acking: a run of ignored acks is no stall.
@@ -118,8 +147,9 @@ abstract class MediaSinkChannel(service: Service, name: String, private val code
                 if (unacked.get() > 0) maxAckGapMs = maxOf(maxAckGapMs, (now - lastAckNs) / 1_000_000)
                 streamAcks++
                 lastAckNs = now
-                // Acks are back: let the car pace us again (its window is its flow control).
-                if (ackless) { ackless = false; unacked.set(0) }
+                // Acks are back: let the car pace us again (its window is its flow control), unless
+                // this stream gave up on the window altogether (windowCapChunks).
+                if (ackless && !unpacedByWindow) { ackless = false; unacked.set(0) }
                 val n = ackedCount(ack)
                 // Never go negative: some head units ack frames sent before a restart.
                 unacked.updateAndGet { maxOf(0, it - n) }
@@ -202,6 +232,14 @@ abstract class MediaSinkChannel(service: Service, name: String, private val code
      */
     abstract val dropsOverflow: Boolean
 
+    /**
+     * How many messages this stream lets wait for an ack before it stops pacing on them for the
+     * rest of the stream (0: the car's window is the only limit). Android Auto does the same for
+     * audio (its ack-less mode): a car whose window is far bigger than its ack rate would otherwise
+     * drift for minutes, then drop a burst of sound at the very end. See `VehicleOverride.audioWindowMs`.
+     */
+    protected open val windowCapChunks: Int get() = 0
+
     /** The media options a [dropsOverflow] stream's START carries. */
     protected abstract fun startMediaOptions(): MediaOptions
 
@@ -218,6 +256,9 @@ abstract class MediaSinkChannel(service: Service, name: String, private val code
         unacked.set(0)
         sinceAck.set(0)
         lastAckNs = System.nanoTime()
+        ackless = false
+        unpacedByWindow = false
+        rawAcks = 0; rawAckCountSum = 0L; rawAckTimesSum = 0L; rawAckDisagreements = 0L
         streamSent = 0; streamAcks = 0; maxAckGapMs = 0
         val start = Start.newBuilder().setSessionId(mediaSession).setConfigurationIndex(configIndex)
         if (dropsOverflow) {
@@ -261,6 +302,22 @@ abstract class MediaSinkChannel(service: Service, name: String, private val code
         }
     }
 
+    /**
+     * A car whose window is far bigger than what it acks lets the stream drift for minutes before
+     * anything notices (the window is 4096 messages: 175 s of audio at 48 kHz stereo). Once
+     * [windowCapChunks] messages wait for an ack, stop pacing on them for the rest of the stream,
+     * as Android Auto's ack-less audio mode does, instead of waiting for the window and then
+     * dropping a burst of sound.
+     */
+    private fun checkWindowCap() {
+        val cap = windowCapChunks
+        if (cap <= 0 || ackless || unpacedByWindow) return
+        if (unacked.get() < cap) return
+        unpacedByWindow = true
+        ackless = true
+        unacked.set(0)
+    }
+
     /** Whether the in-flight window has room for one more message. */
     protected fun canSend() = ackless || unacked.get() < maxUnacked
 
@@ -271,6 +328,7 @@ abstract class MediaSinkChannel(service: Service, name: String, private val code
     protected fun sendData(buf: ByteArray, offset: Int, length: Int, timestampUs: Long, priority: Int, onSent: (() -> Unit)? = null) {
         val start = offset - 10
         require(start >= 0) { "need 10 bytes of headroom" }
+        checkWindowCap()
         buf[start] = (MediaMsg.DATA shr 8).toByte()
         buf[start + 1] = MediaMsg.DATA.toByte()
         for (i in 0 until 8) buf[start + 2 + i] = (timestampUs ushr (56 - 8 * i)).toByte()
@@ -674,6 +732,11 @@ class AudioChannel(
     private val listener: Listener? = null,
     /** Allow drop overflow mode on this head unit (see [dropsOverflow]); off by default. */
     private val allowDropOverflow: Boolean = false,
+    /**
+     * Stop pacing on the car's acks once this much sound is outstanding (see [windowCapChunks]);
+     * 0 never. `VehicleOverride.audioWindowMs`.
+     */
+    private val audioWindowMs: Int = 0,
 ) :
     MediaSinkChannel(service, "audio:${service.mediaSinkService.audioType}", MediaCodecType.MEDIA_CODEC_AUDIO_PCM) {
 
@@ -687,6 +750,15 @@ class AudioChannel(
     override val dataPriority = Priority.AUDIO
     override val dropsOverflow: Boolean get() = allowDropOverflow && session.headUnitAtLeast(5, 0)
     override fun startMediaOptions() = StartMediaOptions.audio(streamType, session.headUnitVersion?.first ?: 0)
+    override val windowCapChunks: Int
+        get() {
+            if (audioWindowMs <= 0) return 0
+            val c = config ?: return 0
+            val chunkMs = 1000.0 * framesPerMessage(c.samplingRate) / c.samplingRate
+            return Math.ceil(audioWindowMs / chunkMs).toInt().coerceAtLeast(1)
+        }
+    /** The cap as configured (ms), for the connection log. */
+    val windowCapMs: Int get() = audioWindowMs
     /** Underflows the car reported on this stream (0x800B). */
     @Volatile var underflows = 0
         private set
@@ -707,6 +779,7 @@ class AudioChannel(
         private set
 
     override fun onConfig(cfg: Config) {
+        session.log.d("$name configs: " + service.mediaSinkService.audioConfigsList.mapIndexed { i, c -> "$i=${c.samplingRate}Hz x ${c.numberOfChannels}" })
         if (ready) config?.let { listener?.onAudioReady(this, it) }
     }
 
@@ -735,6 +808,14 @@ class AudioChannel(
     companion object {
         /** Head units ack audio in bursts; allow a little beyond the window before dropping. */
         const val SLACK = 4
+
+        /**
+         * Samples per message, as Android Auto sends them: 2048 at 44.1 or 48 kHz, 1024 otherwise
+         * (gearhead's CarAudioConfiguration sizing, via #163). The capture pump sizes its messages
+         * with [chunkBytes], and [windowCapChunks] converts the cap with the same rule.
+         */
+        fun framesPerMessage(samplingRate: Int): Int = if (samplingRate == 44_100 || samplingRate == 48_000) 2048 else 1024
+        fun chunkBytes(samplingRate: Int, channels: Int): Int = framesPerMessage(samplingRate) * channels * 2
 
         /**
          * The audio configuration played on a stream: the head unit's preferred one when its

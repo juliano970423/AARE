@@ -397,7 +397,7 @@ class CarSession(
                                 DiagLog.add("${sink.audioType.name.removePrefix("AUDIO_STREAM_")} sink #${s.id} asks for " +
                                     "${sink.availableType.name.removePrefix("MEDIA_CODEC_AUDIO_")} and is the only one: sending it PCM")
                             }
-                            AudioChannel(s, audioListener, allowDropOverflow = quirks?.dropOverflow == true).also { audio += it; channels += it }
+                            AudioChannel(s, audioListener, allowDropOverflow = quirks?.dropOverflow == true, audioWindowMs = quirks?.audioWindowMs ?: 0).also { audio += it; channels += it }
                         }
                     }
                 }

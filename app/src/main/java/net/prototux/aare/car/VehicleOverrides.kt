@@ -91,6 +91,12 @@ data class VehicleOverride(
      * Android Auto entry sends only HOME and waits for the phone to take the screen.
      */
     val focusOnAppKey: Boolean? = null,
+    /**
+     * Stop pacing audio on the car's acks once this much sound is outstanding, and send unpaced
+     * (the car drops what it can't take): how Android Auto treats a car that acks too slowly. 0 or
+     * unset: never (AARE's default).
+     */
+    val audioWindowMs: Int? = null,
 ) {
     /** These overrides, with [base]'s for every field left unset: a user rule over a built-in one. */
     fun over(base: VehicleOverride?): VehicleOverride = if (base == null) this else VehicleOverride(
@@ -125,6 +131,7 @@ data class VehicleOverride(
         startVideoOnFocus = startVideoOnFocus ?: base.startVideoOnFocus,
         focusOnMediaKey = focusOnMediaKey ?: base.focusOnMediaKey,
         focusOnAppKey = focusOnAppKey ?: base.focusOnAppKey,
+        audioWindowMs = audioWindowMs ?: base.audioWindowMs,
     )
 
     fun skips(kind: String): Boolean = skipServices.orEmpty().any { matchesKind(it, kind) }
@@ -142,6 +149,7 @@ data class VehicleOverride(
         "changingWifi" to changingWifi, "exitToCar" to exitToCar, "exitLabel" to exitLabel,
         "builtInFixes" to builtInFixes, "videoHeadersOnce" to videoHeadersOnce, "startVideoOnFocus" to startVideoOnFocus,
         "focusOnMediaKey" to focusOnMediaKey, "focusOnAppKey" to focusOnAppKey, "askProjectionSeconds" to askProjectionSeconds,
+        "audioWindowMs" to audioWindowMs,
     ).filter { it.second != null }.joinToString(prefix = "{", postfix = "}") { (k, v) -> "$k=$v" }
 
     companion object {
@@ -536,6 +544,7 @@ object VehicleOverrides {
                 changingWifi = bool(a, "changingWifi"), exitToCar = bool(a, "exitToCar"), exitLabel = str(a, "exitLabel"), builtInFixes = bool(a, "builtInFixes"),
                 videoHeadersOnce = bool(a, "videoHeadersOnce"), startVideoOnFocus = bool(a, "startVideoOnFocus"),
                 focusOnMediaKey = bool(a, "focusOnMediaKey"), focusOnAppKey = bool(a, "focusOnAppKey"), askProjectionSeconds = int(a, "askProjectionSeconds"),
+                audioWindowMs = int(a, "audioWindowMs"),
             ),
             optIn = r.optBoolean("optIn", false),
         )

@@ -2088,3 +2088,30 @@ on 3.4, a 2022 Mustang) work without it, and on a car that forwards its own UI's
 the screen back when the driver didn't ask. **No built-in rule sets it**; a `make: SYNC` or SYNC 3
 rule waits for a second car with the same log. `focusOnMediaKey` (#477) stays as it is: it asks
 even while the car claims projection, which is a different case.
+
+## Audio pacing gives up on a window the car can't keep up with
+
+The same 2018 Kuga's SYNC 3 (protocol 1.3) advertises a **4096-message audio window** but acked only
+~79% of the messages in one long drive: 20319 sent, 16219 acked, 265 ms the longest gap between two
+acks. Nothing looked wrong until the window filled 14.5 minutes later, when AARE dropped 242 chunks
+(10 s of sound) and the stream ended; the drive after, on a fresh connection, was clean (13 acks
+missing in 22 minutes). Guidance (1:1 acks at 15.6 messages/s) and video (1:1) on the same link were
+fine, so the car's audio sink is the variable, not AARE's sending (23.44 messages/s in every stream;
+see [research/sync3-audio-acks.md](research/sync3-audio-acks.md)).
+
+Android Auto does not wait on such a window. Its GAL flags cap audio in milliseconds
+(`max_audio_buffer_ms`, `target_buffer_after_max_buffer_reached_ms`) and switch audio to an ack-less
+mode once enough buffers are outstanding (`media_ackless_mode_minimum_audio_buffers_count`,
+`deprecate_wait_for_full_acks`). AARE's own ack-less recovery (#82) only trips after
+2 × the window plus 16 messages without an ack: here 8208 messages, about 350 s at the car's rate,
+so a 4096 window effectively disables it.
+
+`audioWindowMs` (vehicles.json, **off by default**) is that rule: once that much sound is
+outstanding, the stream stops pacing on the car's acks for the rest of the stream and sends
+unpaced; a new START paces again. A car that acks in time never reaches the cap, and a car whose
+window is already small is paced as before. It sends unpaced on the assumption that a head unit
+which advertises a 4096 window drops what it cannot take; the first log cannot tell that from a
+car that really buffers (the user noticed silence, not delayed music, and the next stream still
+made no sound). So no built-in rule sets it: it is a per-car experiment, measured with the new log
+line (outstanding ms, raw ack counts vs receive times, a periodic verbose line, and the first drop
+reported as it happens).

@@ -85,6 +85,12 @@ data class VehicleOverride(
     val startVideoOnFocus: Boolean? = null,
     /** The car's media key (65537) also asks the car for its screen (AARE's default: it only opens the media app). */
     val focusOnMediaKey: Boolean? = null,
+    /**
+     * The car's Home, Media, Navigation and Phone keys also ask the car for its screen, while the car
+     * shows its own (AARE's default: they only act on the phone, out of sight). For a car whose
+     * Android Auto entry sends only HOME and waits for the phone to take the screen.
+     */
+    val focusOnAppKey: Boolean? = null,
 ) {
     /** These overrides, with [base]'s for every field left unset: a user rule over a built-in one. */
     fun over(base: VehicleOverride?): VehicleOverride = if (base == null) this else VehicleOverride(
@@ -118,6 +124,7 @@ data class VehicleOverride(
         askProjectionSeconds = askProjectionSeconds ?: base.askProjectionSeconds,
         startVideoOnFocus = startVideoOnFocus ?: base.startVideoOnFocus,
         focusOnMediaKey = focusOnMediaKey ?: base.focusOnMediaKey,
+        focusOnAppKey = focusOnAppKey ?: base.focusOnAppKey,
     )
 
     fun skips(kind: String): Boolean = skipServices.orEmpty().any { matchesKind(it, kind) }
@@ -134,7 +141,7 @@ data class VehicleOverride(
         "pauseOnGuidanceOnly" to pauseOnGuidanceOnly, "askAgainWhenRefused" to askAgainWhenRefused, "wireless" to wireless,
         "changingWifi" to changingWifi, "exitToCar" to exitToCar, "exitLabel" to exitLabel,
         "builtInFixes" to builtInFixes, "videoHeadersOnce" to videoHeadersOnce, "startVideoOnFocus" to startVideoOnFocus,
-        "focusOnMediaKey" to focusOnMediaKey, "askProjectionSeconds" to askProjectionSeconds,
+        "focusOnMediaKey" to focusOnMediaKey, "focusOnAppKey" to focusOnAppKey, "askProjectionSeconds" to askProjectionSeconds,
     ).filter { it.second != null }.joinToString(prefix = "{", postfix = "}") { (k, v) -> "$k=$v" }
 
     companion object {
@@ -302,6 +309,7 @@ data class QuirkSettings(
     /** How long to ask for the projection at connection ([VehicleOverride.askProjectionSeconds]): null is Automatic, 0 is Off. */
     val askProjectionSeconds: Int? = null,
     val startVideoOnFocus: QuirkChoice = QuirkChoice.AUTOMATIC,
+    val focusOnAppKey: QuirkChoice = QuirkChoice.AUTOMATIC,
 ) {
     /** Every choice by its stored name (see [of]); [askProjectionSeconds] is stored apart, as a number. */
     fun byName(): Map<String, QuirkChoice> = mapOf(
@@ -311,6 +319,7 @@ data class QuirkSettings(
         "ask_again_when_refused" to askAgainWhenRefused, "wireless" to wireless, "changing_wifi" to changingWifi,
         "force_electric" to forceElectric, "exit_to_car" to exitToCar, "mic_setup" to micSetup,
         "video_headers_once" to videoHeadersOnce, "start_video_on_focus" to startVideoOnFocus,
+        "focus_on_app_key" to focusOnAppKey,
     )
 
     companion object {
@@ -331,6 +340,7 @@ data class QuirkSettings(
             changingWifi = choice("changing_wifi"), forceElectric = choice("force_electric"),
             exitToCar = choice("exit_to_car"), micSetup = choice("mic_setup"),
             videoHeadersOnce = choice("video_headers_once"), startVideoOnFocus = choice("start_video_on_focus"),
+            focusOnAppKey = choice("focus_on_app_key"),
         )
     }
 }
@@ -424,6 +434,7 @@ object VehicleOverrides {
             videoHeadersOnce = forced(quirks.videoHeadersOnce, base.videoHeadersOnce),
             askProjectionSeconds = quirks.askProjectionSeconds ?: base.askProjectionSeconds,
             startVideoOnFocus = forced(quirks.startVideoOnFocus, base.startVideoOnFocus),
+            focusOnAppKey = forced(quirks.focusOnAppKey, base.focusOnAppKey),
             // Nothing matched and no setting forced a field: stay null, like no vehicles.json rule at all.
         ).takeUnless { it == VehicleOverride() }
     }
@@ -524,7 +535,7 @@ object VehicleOverrides {
                 pauseOnGuidanceOnly = bool(a, "pauseOnGuidanceOnly"), askAgainWhenRefused = bool(a, "askAgainWhenRefused"), wireless = bool(a, "wireless"),
                 changingWifi = bool(a, "changingWifi"), exitToCar = bool(a, "exitToCar"), exitLabel = str(a, "exitLabel"), builtInFixes = bool(a, "builtInFixes"),
                 videoHeadersOnce = bool(a, "videoHeadersOnce"), startVideoOnFocus = bool(a, "startVideoOnFocus"),
-                focusOnMediaKey = bool(a, "focusOnMediaKey"), askProjectionSeconds = int(a, "askProjectionSeconds"),
+                focusOnMediaKey = bool(a, "focusOnMediaKey"), focusOnAppKey = bool(a, "focusOnAppKey"), askProjectionSeconds = int(a, "askProjectionSeconds"),
             ),
             optIn = r.optBoolean("optIn", false),
         )

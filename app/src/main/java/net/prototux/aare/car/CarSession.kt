@@ -274,6 +274,24 @@ class CarSession(
         ch.requestNativeFocus()
     }
 
+    /** When a key last asked for the car's screen, so a held or repeated key asks once. Main thread. */
+    private var screenAskedAt = 0L
+
+    /**
+     * Asks the head unit to show the projection again, for a key that opens a phone screen pressed
+     * while the car shows its own screen (vehicles.json / Car quirks `focusOnAppKey`, [opensCarScreen]).
+     * Some head units never send a focus request of their own for that (SYNC 3's Android Auto entry
+     * is just KEYCODE_HOME), so without this the screen only comes back on a replug.
+     */
+    private fun askForScreen(why: String) {
+        val ch = video ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now - screenAskedAt < 1_000L) return
+        screenAskedAt = now
+        DiagLog.add("video focus: $why, asking the car for its screen")
+        ch.requestProjectedFocus()
+    }
+
     val rttMs: Long get() = aap.lastRttMs
 
     // ------------------------------------------------------------------ AAP callbacks (reader thread)
@@ -1154,6 +1172,16 @@ class CarSession(
             if (!down) performCarKeyAction(action)
             return
         }
+        // vehicles.json / Car quirks focusOnAppKey: the car shows its own screen (it answered native,
+        // e.g. "Exit to car") and a key that opens a phone screen is the driver asking for AARE back.
+        // Some head units send no focus request of their own for that: SYNC 3's Android Auto entry is
+        // just KEYCODE_HOME. Off by default: on other cars those keys only act on the phone. A held
+        // HOME's up must not ask: the hold already handed the screen to the car (see [homeKey]).
+        val homeHandedOver = code == KeyEvent.KEYCODE_HOME && (homeKey.held || longPress)
+        if (!down && vehicleOverride?.focusOnAppKey == true && opensCarScreen(code) &&
+            video?.focused == false && !homeHandedOver) {
+            askForScreen(KeyEvent.keyCodeToString(code))
+        }
         // A screen taking car keys itself (the video player) gets them before the default actions; Home and Back always stay with the shell.
         if (code != KeyEvent.KEYCODE_HOME && code != KeyEvent.KEYCODE_BACK && runtime.screenInput?.onKey(code, down, longPress) == true) return
         when (code) {
@@ -1171,10 +1199,7 @@ class CarSession(
             KEYCODE_MEDIA -> if (!down) {
                 // vehicles.json focusOnMediaKey: a car whose menu entry for the phone sends only this
                 // key while it keeps its own screen up (#477). Ask it for its screen as well.
-                if (vehicleOverride?.focusOnMediaKey == true) video?.let { ch ->
-                    DiagLog.add("video focus: media key, asking the car for its screen")
-                    ch.requestProjectedFocus()
-                }
+                if (vehicleOverride?.focusOnMediaKey == true) askForScreen("media key")
                 runtime.ui.app(runtime.ui.activeMediaAppId)?.let(runtime.actions::openApp)
             }
             KEYCODE_NAVIGATION, KEYCODE_TURN_CARD -> if (!down) runtime.ui.app(runtime.ui.activeNavAppId)?.let(runtime.actions::openApp)
@@ -2138,6 +2163,16 @@ internal fun identityKey(announced: String?, wirelessPeer: String?, changingWifi
 
 /** Whether a key from the car goes into the connection log: every button, not the knob's or touchpad's moves. */
 internal fun logsCarKey(code: Int) = code !in NAV_KEYS
+
+/**
+ * Whether [code] is one of the car's own keys that open a phone screen: Home and its Media,
+ * Navigation and Phone entries. With `focusOnAppKey`, pressed while the car shows its own UI,
+ * they mean "show AARE": [CarSession.onKey] asks the car for the projection back before acting
+ * on them.
+ */
+internal fun opensCarScreen(code: Int) =
+    code == KeyEvent.KEYCODE_HOME || code == CarSession.KEYCODE_MEDIA ||
+        code == CarSession.KEYCODE_NAVIGATION || code == CarSession.KEYCODE_TEL
 
 /** Whether a message from [packageName] gets the driving auto-reply: not from an app [muted] for the car. */
 internal fun autoReplies(packageName: String, muted: Set<String>) = packageName !in muted

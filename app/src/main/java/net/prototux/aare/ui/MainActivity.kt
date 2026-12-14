@@ -2246,6 +2246,9 @@ private fun CarQuirkRows(car: String, known: KnownHeadUnits) {
     QuirkRow(stringResource(R.string.quirks_start_video_on_focus_title), stringResource(R.string.quirks_start_video_on_focus_subtitle), q.startVideoOnFocus, on, off) {
         set(q.copy(startVideoOnFocus = it))
     }
+    QuirkRow(stringResource(R.string.quirks_focus_on_app_key_title), stringResource(R.string.quirks_focus_on_app_key_subtitle), q.focusOnAppKey, on, off) {
+        set(q.copy(focusOnAppKey = it))
+    }
     AskProjectionRow(q.askProjectionSeconds) { set(q.copy(askProjectionSeconds = it)) }
 }
 

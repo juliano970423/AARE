@@ -188,6 +188,8 @@
     <string name="quirks_seconds">%1$d s</string>
     <string name="quirks_start_video_on_focus_title">Start video on focus</string>
     <string name="quirks_start_video_on_focus_subtitle">Try On when the car acks every frame but keeps its own screen. On: the video starts only once the car hands over its screen. Off: as soon as the car is ready for it, as usual. Some Mazda Connect units need On.</string>
+    <string name="quirks_focus_on_app_key_title">App keys bring the screen back</string>
+    <string name="quirks_focus_on_app_key_subtitle">Try On when choosing Android Auto on the car\'s own screen does nothing. On: while the car shows its own screen, its Home, Media, Navigation and Phone keys also ask the car for AARE\'s screen. Off: they only act on the phone, out of sight, as usual. Some SYNC 3 units need On.</string>
     <string name="vehicles_malformed_at">vehicles.json has an error at line %1$d, column %2$d (%3$s): its rules are ignored.</string>
     <string name="vehicles_malformed">vehicles.json can\'t be used (%1$s): its rules are ignored.</string>
     <string name="setup_tagline">Open-source car projection</string>

@@ -1,6 +1,8 @@
 package net.prototux.aare.car
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LongPressKeyTest {
@@ -47,5 +49,15 @@ class LongPressKeyTest {
         key.onKey(down = true, longPress = false)
         key.onKey(down = false, longPress = false)
         assertEquals(listOf("long", "press"), events)
+    }
+
+    @Test
+    fun heldFromTheLongPressDownUntilItsUp() {
+        key.onKey(down = true, longPress = false)
+        assertFalse(key.held)
+        key.onKey(down = true, longPress = true)
+        assertTrue(key.held)
+        key.onKey(down = false, longPress = false)
+        assertFalse(key.held)
     }
 }

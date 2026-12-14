@@ -9,6 +9,9 @@ internal class LongPressKey(private val onPress: () -> Unit, private val onLongP
     /** The long press already fired on a down: its up and further repeats do nothing. */
     private var longFired = false
 
+    /** The press in progress already handed over its long-press action: its up is not a press. */
+    val held: Boolean get() = longFired
+
     fun onKey(down: Boolean, longPress: Boolean) {
         if (down) {
             if (!longPress) longFired = false

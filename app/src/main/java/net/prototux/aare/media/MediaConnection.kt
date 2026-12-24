@@ -229,6 +229,7 @@ internal class MediaConnection(
     /** Connects [legacyBrowser] with Android Auto's [rootHints]; null when the app refuses or hangs. */
     private suspend fun connectLegacy(): FwBrowser? {
         dropLegacy()
+        val started = SystemClock.uptimeMillis()
         val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
             suspendCancellableCoroutine<Boolean> { cont ->
                 val callback = object : FwBrowser.ConnectionCallback() {
@@ -244,9 +245,13 @@ internal class MediaConnection(
                 legacyBrowser = FwBrowser(context, app.service, callback, rootHints(context)).also { it.connect() }
             }
         } == true
+        val took = SystemClock.uptimeMillis() - started
         if (!connected) {
+            DiagLog.add("media: framework browser for ${app.packageName} did not connect in $took ms")
             Log.w(TAG, "framework browser for ${app.packageName} did not connect; using media3's root")
             dropLegacy()
+        } else {
+            DiagLog.add("media: framework browser for ${app.packageName} connected in $took ms")
         }
         return legacyBrowser
     }
@@ -340,6 +345,7 @@ internal class MediaConnection(
         return try {
             FwController(context, fw.sessionToken).also { legacyController = it }
         } catch (e: RuntimeException) {
+            DiagLog.add("media: no session controller for ${app.packageName}: $e")
             Log.w(TAG, "no session controller for ${app.packageName}: $e")
             null
         }
@@ -378,10 +384,20 @@ internal class MediaConnection(
     // ------------------------------------------------------------- transport (PlaybackSource)
 
     override fun playPause() {
-        val b = browser ?: return connect()
+        val b = browser
+        if (b == null) {
+            DiagLog.add("media: ${app.packageName} play/pause: no browser, connecting")
+            return connect()
+        }
         // Stopped with nothing prepared: some apps ignore play() then but start on the car's media
         // key, so try that first (see [playNeedsMediaKey]).
-        if (playNeedsMediaKey(b.playbackState, mediaKey = legacyController() != null) && dispatchPlayKey()) return
+        val controller = legacyController()
+        val playKey = playNeedsMediaKey(b.playbackState, mediaKey = controller != null)
+        DiagLog.add(
+            "media: ${app.packageName} play/pause: state=${b.playbackState}, library=$library, " +
+                "legacyBrowser=${legacyBrowser?.isConnected}, controller=${controller != null}, playKey=$playKey"
+        )
+        if (playKey && dispatchPlayKey()) return
         Util.handlePlayPauseButtonAction(b)
     }
 

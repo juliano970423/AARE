@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import net.prototux.aare.DiagLog
 
 /**
  * Creates the media hub for a car session. Call on the main thread; [scope] bounds its lifetime
@@ -82,6 +83,9 @@ class DefaultMediaHub(context: Context, scope: CoroutineScope) : MediaHub {
         combine(ours, others) { a, b -> a + b }.collect { all ->
             val key = pickSource(all.map { (s, st) -> st.candidate(s) }, _current.value?.key)
             val pick = all.firstOrNull { it.first.key == key }
+            if (_current.value?.key != key) {
+                DiagLog.add("media: source -> ${key ?: "none"} of ${all.joinToString { it.first.key }}")
+            }
             _current.value = pick?.first
             _playback.value = pick?.second?.info
             val q = pick?.second?.queue.orEmpty()
@@ -115,7 +119,12 @@ class DefaultMediaHub(context: Context, scope: CoroutineScope) : MediaHub {
     private fun target(): PlaybackSource? = _current.value ?: _connection.value
 
     override fun playPause() {
-        target()?.playPause()
+        val target = target()
+        DiagLog.add(
+            "media: play/pause -> ${target?.key ?: "none"} " +
+                "(current=${_current.value?.key}, connection=${_connection.value?.key})"
+        )
+        target?.playPause()
     }
 
     override fun next() {

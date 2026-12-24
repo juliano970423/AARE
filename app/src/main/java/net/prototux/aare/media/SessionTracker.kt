@@ -266,6 +266,7 @@ internal class SessionSource(
 
     override fun playPause() {
         val ps = controller.playbackState
+        DiagLog.add("media: $packageName session play/pause: state=${ps?.state}")
         // Stopped with nothing prepared: some apps ignore play() then but start on the car's media
         // key, so try that first (see [playNeedsMediaKey]).
         if (ps?.state == PlaybackState.STATE_STOPPED) {

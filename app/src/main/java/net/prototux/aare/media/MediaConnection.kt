@@ -142,7 +142,9 @@ internal class MediaConnection(
         _status.value = Status.Connecting
         val future = try {
             val token = SessionToken(context, app.service)
-            library = token.type == SessionToken.TYPE_LIBRARY_SERVICE
+            // media3's SessionToken reports TYPE_LIBRARY_SERVICE for legacy MediaBrowserService apps too:
+            // use what the manifest declared (from MediaDiscovery) instead of the token type.
+            library = app.library
             MediaBrowser.Builder(context, token)
                 .setConnectionHints(rootHints(context))
                 .setListener(listener)

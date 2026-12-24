@@ -83,16 +83,16 @@ internal class MediaDiscovery(private val context: Context, private val scope: C
 
     private fun scan(): Pair<List<MediaApp>, Set<String>> {
         val pm = context.packageManager
-        val services = LinkedHashMap<String, ResolveInfo>()
-        for (action in listOf(ACTION_MEDIA3_LIBRARY, ACTION_LEGACY_BROWSER)) {
+        val services = LinkedHashMap<String, Pair<ResolveInfo, Boolean>>()
+        for ((action, library) in listOf(ACTION_MEDIA3_LIBRARY to true, ACTION_LEGACY_BROWSER to false)) {
             for (ri in pm.services(Intent(action))) {
                 val si = ri.serviceInfo ?: continue
                 if (si.packageName == context.packageName || !si.exported) continue
-                services.putIfAbsent(si.packageName, ri)
+                services.putIfAbsent(si.packageName, ri to library)
             }
         }
         val car = HashSet<String>()
-        val apps = services.values.mapNotNull { ri ->
+        val apps = services.values.mapNotNull { (ri, library) ->
             val si = ri.serviceInfo
             try {
                 val appInfo = pm.appInfo(si.packageName)
@@ -102,6 +102,7 @@ internal class MediaDiscovery(private val context: Context, private val scope: C
                     service = ComponentName(si.packageName, si.name),
                     label = appInfo.loadLabel(pm).toString(),
                     icon = runCatching { iconBitmap(appInfo.loadIcon(pm), si.packageName, ICON_PX) }.getOrNull(),
+                    library = library,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "skipping ${si.packageName}: $e")

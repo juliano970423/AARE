@@ -12,6 +12,8 @@ data class MediaApp(
     val service: ComponentName,
     val label: String,
     val icon: Bitmap?,
+    /** True for a media3 MediaLibraryService, false for a legacy MediaBrowserService. */
+    val library: Boolean = false,
 )
 
 /** What is playing, from whichever media app is active. */

@@ -544,10 +544,10 @@ internal class MediaConnection(
             val d = fwMd.description
             val legacy = legacyNowPlaying(
                 title = fwMd.getString(FwMetadata.METADATA_KEY_TITLE),
-                descriptionTitle = d?.title,
+                descriptionTitle = d.title,
                 artist = fwMd.getString(FwMetadata.METADATA_KEY_ARTIST),
                 albumArtist = fwMd.getString(FwMetadata.METADATA_KEY_ALBUM_ARTIST),
-                subtitle = d?.subtitle,
+                subtitle = d.subtitle,
                 album = fwMd.getString(FwMetadata.METADATA_KEY_ALBUM),
                 durationMs = fwMd.getLong(FwMetadata.METADATA_KEY_DURATION),
                 state = fwPs?.state,

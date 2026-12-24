@@ -13,8 +13,8 @@ class MediaQueueTest {
     fun knownActiveTrackCentersTheWindowAndKeepsQueueIds() {
         val result = queueAround(queue(60), activeId = 130, title = null, artist = null, before = 5, max = 10)
         assertEquals(10, result.size)
-        assertEquals(115, result.first().id)
-        assertEquals(2, result.indexOfFirst { it.current })
+        assertEquals(125, result.first().id)
+        assertEquals(5, result.indexOfFirst { it.current })
         assertEquals("Song 30", result[result.indexOfFirst { it.current }].title)
     }
 

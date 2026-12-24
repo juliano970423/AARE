@@ -2,9 +2,13 @@ package net.prototux.aare.media
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaMetadata as FwMetadata
 import android.media.browse.MediaBrowser as FwBrowser
 import android.media.session.MediaController as FwController
+import android.media.session.PlaybackState as FwPlaybackState
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -254,11 +258,13 @@ internal class MediaConnection(
             dropLegacy()
         } else {
             DiagLog.add("media: framework browser for ${app.packageName} connected in $took ms")
+            updateState()
         }
         return legacyBrowser
     }
 
     private fun dropLegacy() {
+        legacyController?.unregisterCallback(legacyCallback)
         legacyBrowser?.disconnect()
         legacyBrowser = null
         legacyController = null
@@ -345,7 +351,10 @@ internal class MediaConnection(
         val fw = legacyBrowser?.takeIf { it.isConnected } ?: return null
         legacyController?.let { return it }
         return try {
-            FwController(context, fw.sessionToken).also { legacyController = it }
+            FwController(context, fw.sessionToken).also {
+                legacyController = it
+                it.registerCallback(legacyCallback, Handler(Looper.getMainLooper()))
+            }
         } catch (e: RuntimeException) {
             DiagLog.add("media: no session controller for ${app.packageName}: $e")
             Log.w(TAG, "no session controller for ${app.packageName}: $e")
@@ -445,6 +454,18 @@ internal class MediaConnection(
         override fun onEvents(player: Player, events: Player.Events) = updateState()
     }
 
+    /**
+     * A legacy app's own session, the source of its now-playing info: media3's legacy browser
+     * derives currentMediaItem from the queue, and an app that leaves its active queue item
+     * unknown (-1) while sending a queue makes that item alternate between a fake item carrying
+     * the current metadata and queue item 0 as playback state updates arrive (NetEase does).
+     */
+    private val legacyCallback = object : FwController.Callback() {
+        override fun onMetadataChanged(metadata: FwMetadata?) = updateState()
+        override fun onPlaybackStateChanged(state: FwPlaybackState?) = updateState()
+        override fun onSessionDestroyed() = updateState()
+    }
+
     private val listener = object : MediaBrowser.Listener {
         override fun onDisconnected(controller: MediaController) = onLost(controller)
 
@@ -508,19 +529,53 @@ internal class MediaConnection(
             _state.value = SourceState(error = notice)
             return
         }
+        val fw = legacyController()
+        val fwMd = fw?.metadata
+        val fwPs = fw?.playbackState
         val md = b.mediaMetadata
-        val hasMedia = b.currentMediaItem != null || md.title != null
-        val info = if (!hasMedia) null else PlaybackInfo(
-            packageName = packageName,
-            title = (md.title ?: md.displayTitle ?: "").toString(),
-            artist = (md.artist ?: md.albumArtist ?: md.subtitle ?: "").toString(),
-            album = (md.albumTitle ?: "").toString(),
-            art = artFor(md),
-            playing = b.isPlaying,
-            positionMs = b.currentPosition.coerceAtLeast(0),
-            durationMs = b.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
-            sampledAtMs = SystemClock.elapsedRealtime(),
-        )
+        val info = if (fwMd != null) {
+            val d = fwMd.description
+            val legacy = legacyNowPlaying(
+                title = fwMd.getString(FwMetadata.METADATA_KEY_TITLE),
+                descriptionTitle = d?.title,
+                artist = fwMd.getString(FwMetadata.METADATA_KEY_ARTIST),
+                albumArtist = fwMd.getString(FwMetadata.METADATA_KEY_ALBUM_ARTIST),
+                subtitle = d?.subtitle,
+                album = fwMd.getString(FwMetadata.METADATA_KEY_ALBUM),
+                durationMs = fwMd.getLong(FwMetadata.METADATA_KEY_DURATION),
+                state = fwPs?.state,
+                positionMs = fwPs?.position ?: 0L,
+                lastPositionUpdateTime = fwPs?.lastPositionUpdateTime ?: 0L,
+                fallbackPlaying = b.isPlaying,
+                fallbackPositionMs = b.currentPosition,
+                fallbackDurationMs = b.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+            PlaybackInfo(
+                packageName = packageName,
+                title = legacy.title,
+                artist = legacy.artist,
+                album = legacy.album,
+                art = artFor(fwMd),
+                playing = legacy.playing,
+                positionMs = legacy.positionMs,
+                durationMs = legacy.durationMs,
+                sampledAtMs = legacy.sampledAtMs,
+            )
+        } else {
+            val hasMedia = b.currentMediaItem != null || md.title != null
+            if (!hasMedia) null else PlaybackInfo(
+                packageName = packageName,
+                title = (md.title ?: md.displayTitle ?: "").toString(),
+                artist = (md.artist ?: md.albumArtist ?: md.subtitle ?: "").toString(),
+                album = (md.albumTitle ?: "").toString(),
+                art = artFor(md),
+                playing = b.isPlaying,
+                positionMs = b.currentPosition.coerceAtLeast(0),
+                durationMs = b.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
+                sampledAtMs = SystemClock.elapsedRealtime(),
+            )
+        }
         val error = b.playerError?.let { e ->
             val (label, intent) = errorAction(e.extras)
             MediaError(e.message?.takeIf { it.isNotBlank() } ?: errorText(context, e.errorCode, app.label), label, intent)
@@ -541,15 +596,27 @@ internal class MediaConnection(
     }
 
     /** Current art, loading it in the background when the metadata points at new art. */
-    private fun artFor(md: MediaMetadata): Bitmap? {
-        val key = ArtLoader.artKey(md.artworkUri, md.artworkData, packageName, MediaKeys.ART_SIZE_PX)
+    private fun artFor(md: MediaMetadata): Bitmap? =
+        loadArt(ArtLoader.artKey(md.artworkUri, md.artworkData, packageName, MediaKeys.ART_SIZE_PX), md.artworkUri, md.artworkData)
+
+    /** Art from a legacy session's own metadata: a bitmap it sent, else a URI loaded in the background. */
+    private fun artFor(md: FwMetadata): Bitmap? {
+        FW_BITMAP_KEYS.firstNotNullOfOrNull { md.getBitmap(it) }?.let {
+            artJob?.cancel()
+            artKey = null
+            artBitmap = null
+            return it
+        }
+        val uri = FW_URI_KEYS.firstNotNullOfOrNull { md.getString(it)?.takeIf(String::isNotBlank) }?.let(Uri::parse)
+        return loadArt(ArtLoader.artKey(uri, null, packageName, MediaKeys.ART_SIZE_PX), uri, null)
+    }
+
+    private fun loadArt(key: String?, uri: Uri?, data: ByteArray?): Bitmap? {
         if (key == artKey) return artBitmap
         artKey = key
         artBitmap = art.cached(key)
         artJob?.cancel()
         if (key != null && artBitmap == null) {
-            val uri = md.artworkUri
-            val data = md.artworkData
             artJob = scope.launch {
                 val bmp = art.art(uri, data, packageName)
                 if (artKey == key && bmp != null) {
@@ -624,6 +691,13 @@ internal class MediaConnection(
         private const val MAX_QUEUE = 200
         private const val QUEUE_BEFORE = 20
 
+        private val FW_BITMAP_KEYS = listOf(
+            FwMetadata.METADATA_KEY_ALBUM_ART, FwMetadata.METADATA_KEY_ART, FwMetadata.METADATA_KEY_DISPLAY_ICON,
+        )
+        private val FW_URI_KEYS = listOf(
+            FwMetadata.METADATA_KEY_ALBUM_ART_URI, FwMetadata.METADATA_KEY_ART_URI, FwMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+        )
+
         /** media3's placeholder message when a session sends an error without one. */
         private const val DEFAULT_SESSION_MESSAGE = "no error message provided"
 
@@ -657,3 +731,43 @@ internal class MediaConnection(
         }
     }
 }
+
+/** Now-playing fields from a legacy app's own framework metadata and playback state. */
+internal data class LegacyNowPlaying(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val playing: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val sampledAtMs: Long,
+)
+
+/**
+ * Builds [LegacyNowPlaying] from the framework session's fields, falling back to media3's values
+ * when the session has no playback state and for a missing duration. Kept pure for the tests.
+ */
+internal fun legacyNowPlaying(
+    title: String?,
+    descriptionTitle: CharSequence?,
+    artist: String?,
+    albumArtist: String?,
+    subtitle: CharSequence?,
+    album: String?,
+    durationMs: Long,
+    state: Int?,
+    positionMs: Long,
+    lastPositionUpdateTime: Long,
+    fallbackPlaying: Boolean,
+    fallbackPositionMs: Long,
+    fallbackDurationMs: Long,
+    nowMs: Long,
+): LegacyNowPlaying = LegacyNowPlaying(
+    title = title ?: descriptionTitle?.toString().orEmpty(),
+    artist = artist ?: albumArtist ?: subtitle?.toString().orEmpty(),
+    album = album.orEmpty(),
+    playing = if (state != null) state == FwPlaybackState.STATE_PLAYING else fallbackPlaying,
+    positionMs = (if (state != null) positionMs else fallbackPositionMs).coerceAtLeast(0),
+    durationMs = (if (durationMs > 0) durationMs else fallbackDurationMs).coerceAtLeast(0),
+    sampledAtMs = if (state != null) lastPositionUpdateTime.takeIf { it > 0 } ?: nowMs else nowMs,
+)

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadata as FwMetadata
 import android.media.browse.MediaBrowser as FwBrowser
 import android.media.session.MediaController as FwController
+import android.media.session.MediaSession as FwSession
 import android.media.session.PlaybackState as FwPlaybackState
 import android.net.Uri
 import android.os.Bundle
@@ -445,6 +446,11 @@ internal class MediaConnection(
     }
 
     override fun skipTo(entry: QueueEntry) {
+        val legacy = legacyController()
+        if (legacy != null) {
+            legacy.transportControls.skipToQueueItem(entry.id)
+            return
+        }
         browser?.seekToDefaultPosition(entry.id.toInt())
     }
 
@@ -463,6 +469,7 @@ internal class MediaConnection(
     private val legacyCallback = object : FwController.Callback() {
         override fun onMetadataChanged(metadata: FwMetadata?) = updateState()
         override fun onPlaybackStateChanged(state: FwPlaybackState?) = updateState()
+        override fun onQueueChanged(queue: MutableList<FwSession.QueueItem>?) = updateState()
         override fun onSessionDestroyed() = updateState()
     }
 
@@ -581,16 +588,23 @@ internal class MediaConnection(
             MediaError(e.message?.takeIf { it.isNotBlank() } ?: errorText(context, e.errorCode, app.label), label, intent)
         } ?: notice
         val (reservePrevious, reserveNext) = reservesSkipSlots(b.sessionExtras)
+        val playingStates = fwPs?.state?.let { it in FW_PLAYING_STATES }
+        val canSeek = if (fwPs != null) {
+            fwPs.actions and FwPlaybackState.ACTION_SEEK_TO != 0L
+        } else {
+            b.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) && b.isCurrentMediaItemSeekable
+        }
+        val queue = if (fw != null) legacyQueueOf(fw, info?.title, info?.artist) else queueOf(b)
         _state.value = SourceState(
             info = info,
-            showPause = !Util.shouldShowPlayButton(b),
+            showPause = playingStates ?: !Util.shouldShowPlayButton(b),
             canPrevious = b.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS),
             canNext = b.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT),
             reservePrevious = reservePrevious,
             reserveNext = reserveNext,
-            canSeek = b.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) && b.isCurrentMediaItemSeekable,
+            canSeek = canSeek,
             actions = actionsOf(b),
-            queue = queueOf(b),
+            queue = queue,
             error = error,
         )
     }
@@ -649,6 +663,19 @@ internal class MediaConnection(
                 )
             }
 
+    /** A legacy app's own queue, with its queue ids and active item; metadata breaks an unknown active id. */
+    private fun legacyQueueOf(fw: FwController, title: String?, artist: String?): List<QueueEntry> {
+        val tracks = (fw.queue ?: emptyList()).map { item ->
+            QueueTrack(
+                id = item.queueId,
+                title = item.description.title?.toString().orEmpty(),
+                subtitle = item.description.subtitle?.toString().orEmpty(),
+            )
+        }
+        val activeId = fw.playbackState?.activeQueueItemId ?: FwSession.QueueItem.UNKNOWN_ID.toLong()
+        return queueAround(tracks, activeId, title, artist)
+    }
+
     /** The play queue around the current item (huge playlists are cut). */
     private fun queueOf(b: MediaBrowser): List<QueueEntry> {
         if (!b.isCommandAvailable(Player.COMMAND_GET_TIMELINE)) return emptyList()
@@ -690,6 +717,11 @@ internal class MediaConnection(
         private const val MAX_ACTIONS = 4
         private const val MAX_QUEUE = 200
         private const val QUEUE_BEFORE = 20
+
+        private val FW_PLAYING_STATES = setOf(
+            FwPlaybackState.STATE_PLAYING, FwPlaybackState.STATE_BUFFERING, FwPlaybackState.STATE_CONNECTING,
+            FwPlaybackState.STATE_FAST_FORWARDING, FwPlaybackState.STATE_REWINDING,
+        )
 
         private val FW_BITMAP_KEYS = listOf(
             FwMetadata.METADATA_KEY_ALBUM_ART, FwMetadata.METADATA_KEY_ART, FwMetadata.METADATA_KEY_DISPLAY_ICON,

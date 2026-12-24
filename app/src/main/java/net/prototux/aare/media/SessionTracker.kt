@@ -225,20 +225,25 @@ internal class SessionSource(
                     controller.transportControls.sendCustomAction(a, null)
                 }
             },
-            queue = queueOf(ps),
+            queue = queueOf(ps, md),
             error = error,
         )
     }
 
-    private fun queueOf(ps: PlaybackState?): List<QueueEntry> {
-        val queue = controller.queue ?: return emptyList()
-        if (queue.size < 2) return emptyList()
-        val active = ps?.activeQueueItemId ?: MediaSession.QueueItem.UNKNOWN_ID.toLong()
-        val current = queue.indexOfFirst { it.queueId == active }.coerceAtLeast(0)
-        val start = (current - 20).coerceAtLeast(0)
-        return queue.subList(start, (start + 200).coerceAtMost(queue.size)).map {
-            QueueEntry(it.queueId, it.description.title?.toString().orEmpty(), it.description.subtitle?.toString().orEmpty(), it.queueId == active)
+    private fun queueOf(ps: PlaybackState?, md: MediaMetadata?): List<QueueEntry> {
+        val tracks = (controller.queue ?: emptyList()).map { item ->
+            QueueTrack(
+                id = item.queueId,
+                title = item.description.title?.toString().orEmpty(),
+                subtitle = item.description.subtitle?.toString().orEmpty(),
+            )
         }
+        val active = ps?.activeQueueItemId ?: MediaSession.QueueItem.UNKNOWN_ID.toLong()
+        val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md?.description?.title?.toString()
+        val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: md?.description?.subtitle?.toString()
+        return queueAround(tracks, active, title, artist)
     }
 
     /** Metadata bitmaps are already scaled down by the system; URIs are loaded in the background. */
